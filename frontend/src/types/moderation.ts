@@ -96,6 +96,7 @@ export interface ModerationResponse {
   needs_human_review: boolean;
   escalation_reason?: string | null;
   processing_ms: number;
+  judge_tier?: "tier1_fast" | "tier2_deep";
   media_type: MediaType | string;
   ocr_text?: string | null;
   transcript_segments: TranscriptSegment[];
@@ -162,6 +163,7 @@ export interface BenchmarkCaseResult {
   vaaniguard_verdict?: VerdictLabel | null;
   vaaniguard_confidence?: number | null;
   vaaniguard_correct: boolean;
+  judge_tier?: "tier1_fast" | "tier2_deep" | null;
   processing_ms: number;
   error?: string | null;
 }

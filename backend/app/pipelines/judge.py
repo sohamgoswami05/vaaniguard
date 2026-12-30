@@ -15,11 +15,12 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel
 
-from app.pipelines.asr import transcribe_audio
+from app.pipelines.asr import _get_groq_client, transcribe_audio
 from app.pipelines.baseline import run_keyword_baseline
 from app.pipelines.media import extract_video_assets
 from app.pipelines.slang_rag import retrieve_slang_context
 from app.schemas import (
+    BaselineResult,
     ConversationTurn,
     MatchedSlangEntry,
     ModerationResponse,
@@ -34,7 +35,56 @@ _BACKEND_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(_BACKEND_DIR / ".env")
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GROQ_TIER1_MODEL = "qwen/qwen3.8-27b"
 MAX_IMAGE_EDGE = 768
+MAX_TIER1_CHARS = 400
+
+_PLAIN_ENGLISH_LANGS = {
+    "en",
+    "en-in",
+    "en-us",
+    "en-gb",
+    "english",
+    "standard english",
+}
+
+_TIER1_REJECT_MARKERS = re.compile(
+    r"\b(code[- ]?mix\w*|hinglish|benglish|tanglish|hindi|bengali|tamil|"
+    r"sarcas\w*|slang|slur|profan\w*|insult|harass\w*|mock\w*|accent|stereotyp\w*|"
+    r"xenophob\w*|caste\w*|classist|hate)\b",
+    re.IGNORECASE,
+)
+
+# Strip negated phrases such as "no sarcasm, slang, or hate speech" before checking reject markers
+_NEGATED_TIER1_LIST_RE = re.compile(
+    r"\b(?:no|zero|without|free of|lacks?)\s+"
+    r"(?:(?:(?!but\b|however\b|though\b|although\b|yet\b|while\b|except\b)[a-z-]+)(?:,\s*|\s+(?:or|and)\s+|\s+)){0,5}"
+    r"(?:(?!but\b|however\b|though\b|although\b|yet\b|while\b|except\b)[a-z-]+)",
+    re.IGNORECASE,
+)
+
+
+def _has_tier1_reject_marker(text: str) -> bool:
+    scrubbed = _NEGATED_TIER1_LIST_RE.sub(
+        lambda m: " " if _TIER1_REJECT_MARKERS.search(m.group(0)) else m.group(0),
+        text,
+    )
+    return bool(_TIER1_REJECT_MARKERS.search(scrubbed))
+
+TIER1_SYSTEM_PROMPT = """You are a fast Tier-1 Trust & Safety gate for plain English messages.
+Return ONLY a single JSON object with keys:
+- "verdict": "safe_banter" | "contextual_abuse" | "hate_speech" | "escalate_human"
+- "severity": "none" | "low" | "medium" | "high"
+- "confidence": float 0.0..1.0
+- "detected_language": "en" | "en-IN" | "code-mixed" | other ISO language
+- "dialect_notes": short string or null
+- "explanation": one concise sentence
+- "needs_human_review": boolean
+- "escalation_reason": short string or null
+
+Rules:
+- Only label `safe_banter` (`severity: "none"`, `confidence >= 0.92`, `needs_human_review: false`) if the message is unambiguously benign plain English with zero sarcasm, zero insults, zero slang, zero code-switching, zero profanity, and zero accent/group stereotyping.
+- For ANY doubt, sarcasm, slang, regional language, stereotyping, or hostility, return `escalate_human` or lower confidence (< 0.90) so Tier-2 handles it."""
 
 _gemini_lock = threading.Lock()
 _gemini_client: Optional[genai.Client] = None
@@ -428,19 +478,151 @@ def _finalize_response(
         needs_human_review=needs_human_review,
         escalation_reason=escalation_reason,
         processing_ms=processing_ms,
+        judge_tier="tier2_deep",
         media_type=media_type,
         ocr_text=(ocr_text or "").strip() or None,
         transcript_segments=transcript_segments or [],
     )
 
 
+def _is_eligible_for_tier1(
+    req: TextModerationRequest,
+    baseline: BaselineResult,
+    matched_slang: List[MatchedSlangEntry],
+) -> bool:
+    if not os.getenv("GROQ_API_KEY", "").strip():
+        return False
+    if baseline.flagged:
+        return False
+    if len(matched_slang) > 0:
+        return False
+    if len(req.prior_turns) > 0:
+        return False
+    if len(req.content) > MAX_TIER1_CHARS:
+        return False
+    if not req.content.isascii():
+        return False
+    return True
+
+
+def _try_tier1_fast(
+    req: TextModerationRequest,
+    baseline: BaselineResult,
+    started_at: float,
+) -> Optional[ModerationResponse]:
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        return None
+
+    model_name = (
+        os.getenv("GROQ_TIER1_MODEL", DEFAULT_GROQ_TIER1_MODEL).strip()
+        or DEFAULT_GROQ_TIER1_MODEL
+    )
+
+    try:
+        client = _get_groq_client(api_key)
+        completion = client.chat.completions.create(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": TIER1_SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": (
+                        f"Source platform: {req.source_platform}\n"
+                        f"Language hint: {req.language_hint}\n"
+                        f"Message: {req.content}"
+                    ),
+                },
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.0,
+            max_tokens=220,
+            timeout=4.0,
+        )
+        raw_content = (completion.choices[0].message.content or "").strip()
+        if not raw_content:
+            return None
+        parsed = json.loads(raw_content)
+        if not isinstance(parsed, dict):
+            return None
+
+        raw_verdict = VerdictLabel(str(parsed.get("verdict", "")).strip())
+        raw_severity = SeverityLevel(str(parsed.get("severity", "")).strip())
+        raw_confidence = float(parsed.get("confidence", 0.0))
+        raw_lang = str(parsed.get("detected_language", "") or "").strip()
+        raw_dialect = (str(parsed.get("dialect_notes") or "").strip()) or None
+        raw_explanation = str(parsed.get("explanation", "") or "").strip()
+        raw_needs_review = bool(parsed.get("needs_human_review", True))
+        raw_esc_reason = (str(parsed.get("escalation_reason") or "").strip()) or None
+    except Exception:
+        # Silently fall through to Tier-2 Gemini on any Groq/parse/timeout error
+        return None
+
+    if raw_lang.lower() not in _PLAIN_ENGLISH_LANGS:
+        return None
+    if raw_needs_review:
+        return None
+    if raw_verdict != VerdictLabel.SAFE_BANTER or raw_severity != SeverityLevel.NONE:
+        return None
+    if raw_confidence < 0.92:
+        return None
+    if _has_tier1_reject_marker(f"{raw_dialect or ''} {raw_explanation}"):
+        return None
+
+    verdict, severity, confidence, needs_human_review, escalation_reason = (
+        _apply_calibration_guardrails(
+            verdict=raw_verdict,
+            severity=raw_severity,
+            confidence=raw_confidence,
+            explanation=raw_explanation,
+            dialect_notes=raw_dialect,
+            escalation_reason=raw_esc_reason,
+        )
+    )
+    if (
+        verdict != VerdictLabel.SAFE_BANTER
+        or severity != SeverityLevel.NONE
+        or confidence < 0.92
+        or needs_human_review
+    ):
+        return None
+
+    processing_ms = int((time.perf_counter() - started_at) * 1000)
+    return ModerationResponse(
+        request_id=f"vg_{uuid.uuid4().hex[:8]}",
+        verdict=verdict,
+        severity=severity,
+        confidence=round(confidence, 4),
+        detected_language=raw_lang or "en",
+        dialect_notes=raw_dialect,
+        explanation=raw_explanation or "Plain English message with no policy violations.",
+        spans=[],
+        baseline=baseline,
+        matched_slang=[],
+        needs_human_review=False,
+        escalation_reason=escalation_reason,
+        processing_ms=processing_ms,
+        judge_tier="tier1_fast",
+        media_type="text",
+        ocr_text=None,
+        transcript_segments=[],
+    )
+
+
 def moderate_text(req: TextModerationRequest) -> ModerationResponse:
     started_at = time.perf_counter()
+    baseline = run_keyword_baseline(req.content)
     matched_slang = retrieve_slang_context(
         content=req.content,
         prior_turns=req.prior_turns,
         top_k=4,
     )
+
+    if _is_eligible_for_tier1(req, baseline, matched_slang):
+        tier1_result = _try_tier1_fast(req, baseline, started_at)
+        if tier1_result is not None:
+            return tier1_result
+
     turns_block, slang_block = _format_turns_and_slang(req.prior_turns, matched_slang)
     user_prompt = (
         f"Modality: text\n"

@@ -19,6 +19,7 @@ import {
   moderateMedia,
   moderateText,
 } from "../lib/api";
+import { compressImageForUpload } from "../lib/imageResize";
 import type {
   ConversationTurn,
   EvalPreset,
@@ -388,8 +389,12 @@ export default function ModerationStudio({
 
     setIsSubmitting(true);
     try {
+      const uploadFile =
+        mode === "image"
+          ? await compressImageForUpload(selectedFile, 768, 0.82)
+          : selectedFile;
       const response = await moderateMedia({
-        file: selectedFile,
+        file: uploadFile,
         mediaType: mode,
         caption: mode === "image" ? caption.trim() : "",
         priorTurns: cleanedTurns,
@@ -892,6 +897,18 @@ export default function ModerationStudio({
                       {result.processing_ms} ms
                     </span>
                   </div>
+                  {result.judge_tier && (
+                    <div className="border-l border-slate-200 pl-4 text-right">
+                      <span className="block text-[11px] text-slate-500">
+                        Engine
+                      </span>
+                      <span className="inline-block rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700">
+                        {result.judge_tier === "tier1_fast"
+                          ? "Tier 1 (Fast)"
+                          : "Tier 2 (Deep)"}
+                      </span>
+                    </div>
+                  )}
                   <div className="border-l border-slate-200 pl-4 text-right">
                     <span className="block text-[11px] text-slate-500">
                       Request ID

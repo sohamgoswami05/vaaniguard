@@ -99,6 +99,7 @@ class ModerationResponse(BaseModel):
     needs_human_review: bool
     escalation_reason: Optional[str] = None
     processing_ms: int = 0
+    judge_tier: Literal["tier1_fast", "tier2_deep"] = "tier2_deep"
     media_type: str = Field(default="text", description="text | image | audio | video")
     ocr_text: Optional[str] = None
     transcript_segments: List[TranscriptSegment] = Field(default_factory=list)
@@ -165,6 +166,7 @@ class BenchmarkCaseResult(BaseModel):
     vaaniguard_verdict: Optional[VerdictLabel] = None
     vaaniguard_confidence: Optional[float] = None
     vaaniguard_correct: bool
+    judge_tier: Optional[Literal["tier1_fast", "tier2_deep"]] = None
     processing_ms: int = 0
     error: Optional[str] = None
 

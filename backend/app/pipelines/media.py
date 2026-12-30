@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -273,6 +274,47 @@ def normalize_audio_to_mp3(audio_bytes: bytes, filename: str) -> Tuple[bytes, st
     return audio_bytes, f"{Path(filename or 'audio').stem}.wav"
 
 
+def _extract_keyframes(
+    ffmpeg_path: str,
+    video_path: Path,
+    temp_dir: Path,
+    timestamps: List[float],
+) -> List[ExtractedFrame]:
+    frames: List[ExtractedFrame] = []
+    for idx, ts in enumerate(timestamps):
+        frame_path = temp_dir / f"frame_{idx:02d}.jpg"
+        proc = subprocess.run(
+            [
+                ffmpeg_path,
+                "-nostdin",
+                "-y",
+                "-ss",
+                f"{ts:.2f}",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-vf",
+                f"scale='min({MAX_FRAME_WIDTH},iw)':-2",
+                "-q:v",
+                "5",
+                str(frame_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if proc.returncode == 0 and frame_path.exists() and frame_path.stat().st_size > 0:
+            frames.append(
+                ExtractedFrame(
+                    timestamp_sec=ts,
+                    image_bytes=frame_path.read_bytes(),
+                    mime_type="image/jpeg",
+                )
+            )
+    return frames
+
+
 def extract_video_assets(
     video_bytes: bytes,
     filename: str,
@@ -298,45 +340,21 @@ def extract_video_assets(
         with tempfile.TemporaryDirectory(prefix="vaaniguard_media_") as temp_root:
             temp_dir = Path(temp_root)
             video_path = temp_dir / f"input{ext}"
-            # Closed immediately before invoking ffmpeg
+            # Closed immediately before invoking parallel ffmpeg subprocesses
             video_path.write_bytes(video_bytes)
 
             duration_sec = _probe_duration_sec(ffmpeg_path, video_path)
-            audio_bytes, audio_filename = _extract_audio_mp3(ffmpeg_path, video_path, temp_dir)
             timestamps = _compute_timestamps(duration_sec, max_frames=max_frames)
 
-            frames: List[ExtractedFrame] = []
-            for idx, ts in enumerate(timestamps):
-                frame_path = temp_dir / f"frame_{idx:02d}.jpg"
-                proc = subprocess.run(
-                    [
-                        ffmpeg_path,
-                        "-nostdin",
-                        "-y",
-                        "-ss",
-                        f"{ts:.2f}",
-                        "-i",
-                        str(video_path),
-                        "-frames:v",
-                        "1",
-                        "-vf",
-                        f"scale='min({MAX_FRAME_WIDTH},iw)':-2",
-                        "-q:v",
-                        "5",
-                        str(frame_path),
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                audio_future = executor.submit(
+                    _extract_audio_mp3, ffmpeg_path, video_path, temp_dir
                 )
-                if proc.returncode == 0 and frame_path.exists() and frame_path.stat().st_size > 0:
-                    frames.append(
-                        ExtractedFrame(
-                            timestamp_sec=ts,
-                            image_bytes=frame_path.read_bytes(),
-                            mime_type="image/jpeg",
-                        )
-                    )
+                frames_future = executor.submit(
+                    _extract_keyframes, ffmpeg_path, video_path, temp_dir, timestamps
+                )
+                audio_bytes, audio_filename = audio_future.result()
+                frames = frames_future.result()
 
             if not frames and not audio_bytes:
                 raise HTTPException(

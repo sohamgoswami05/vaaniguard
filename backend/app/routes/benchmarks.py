@@ -58,6 +58,7 @@ def _evaluate_single_preset(preset: EvalPreset) -> BenchmarkCaseResult:
     vg_verdict: Optional[VerdictLabel] = None
     vg_confidence: Optional[float] = None
     vg_correct = False
+    vg_tier = None
     proc_ms = 0
     error_msg: Optional[str] = None
 
@@ -73,6 +74,7 @@ def _evaluate_single_preset(preset: EvalPreset) -> BenchmarkCaseResult:
         vg_verdict = res.verdict
         vg_confidence = res.confidence
         vg_correct = res.verdict == expected
+        vg_tier = res.judge_tier
         proc_ms = res.processing_ms
     except HTTPException as exc:
         error_msg = str(exc.detail)
@@ -91,6 +93,7 @@ def _evaluate_single_preset(preset: EvalPreset) -> BenchmarkCaseResult:
         vaaniguard_verdict=vg_verdict,
         vaaniguard_confidence=vg_confidence,
         vaaniguard_correct=vg_correct,
+        judge_tier=vg_tier,
         processing_ms=proc_ms,
         error=error_msg,
     )

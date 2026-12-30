@@ -4,15 +4,18 @@ B2B Trust & Safety workbench and FastAPI moderation API for Indian English (`en-
 
 ## Architecture
 
-- **Backend (`backend/`):** Python FastAPI, SQLite via SQLAlchemy (`vaaniguard.db`), `rank-bm25` hybrid dialect/slang RAG (`slang_kb.json`), `google-genai` (`gemini-3.5-flash-lite` default, honoring `GEMINI_MODEL`), `groq` (`whisper-large-v3-turbo`) ASR, `pillow` (`13.0.0`) image compression, and `ffmpeg` media extraction.
-- **Frontend (`frontend/`):** React, Vite, TypeScript, Tailwind CSS v4 with a flat light-mode enterprise UI (zero header telemetry, zero emojis/gradients, `tabular-nums` metrics, monospace IDs/timestamps).
+- **Backend (`backend/`):** Python FastAPI, SQLite via SQLAlchemy (`vaaniguard.db`), `rank-bm25` hybrid dialect/slang RAG (`slang_kb.json`), gated two-tier judge (`groq` `qwen/qwen3.8-27b` Tier-1 fast path → `google-genai` `gemini-3.5-flash-lite` Tier-2 multimodal/Indic judge, honoring `GROQ_TIER1_MODEL` and `GEMINI_MODEL`), `groq` (`whisper-large-v3-turbo`) ASR, `pillow` (`13.0.0`) image compression, and parallel `ffmpeg` media extraction.
+- **Frontend (`frontend/`):** React, Vite, TypeScript, Tailwind CSS v4 with a flat light-mode enterprise UI (zero header telemetry, zero emojis/gradients, `tabular-nums` metrics, monospace IDs/timestamps, client-side canvas image resizing before upload).
 
-### Multimodal Pipeline
+### Multimodal Pipeline & Gated Two-Tier Cascade
 
-- **Text & Chat (`POST /api/v1/moderate/text`):** Runs deterministic `run_keyword_baseline()`, hybrid leetspeak/Unicode + BM25 slang RAG, and Gemini structured JSON judging with prior conversation context.
-- **Image / Meme (`POST /api/v1/moderate/media`, `media_type="image"`):** Compresses uploads with Pillow (`<= 768px` longest edge, JPEG quality `80`, compositing alpha modes `RGBA`/`LA`/`PA`/transparent `P` onto white RGB before JPEG encoding), extracts OCR text + visual cues, and runs baseline + slang RAG over caption and OCR text.
+- **Text & Chat (`POST /api/v1/moderate/text`):**
+  1. Runs deterministic `run_keyword_baseline()` and hybrid leetspeak/Unicode + BM25 slang RAG.
+  2. **Tier-1 Fast Path (`tier1_fast` — Groq `qwen/qwen3.8-27b`):** Only attempted when `GROQ_API_KEY` is configured, `baseline.flagged` is `false`, zero `slang_kb.json` matches, zero `prior_turns`, plain ASCII, and length `<= 400`. Accepts Tier-1 **only** when `_apply_calibration_guardrails()` and negated-clause-aware reject checks pass with `safe_banter`, `severity="none"`, `confidence >= 0.92`, `needs_human_review=false`, and plain English (`en` / `en-IN`). Anything else (or any Groq error/timeout) silently falls through to Tier-2.
+  3. **Tier-2 Deep Judge (`tier2_deep` — Gemini `gemini-3.5-flash-lite`):** Handles all code-mixed, multi-turn, flagged, slang-matched, sarcastic, borderline, and multimodal requests with structured JSON output and `judge_tier` reported on every response.
+- **Image / Meme (`POST /api/v1/moderate/media`, `media_type="image"`):** Client-side canvas resizing (`frontend/src/lib/imageResize.ts`, `<= 768px`, JPEG quality `0.82` on `#FFFFFF`, skipping non-images and `image/gif`) runs before upload. Server-side Pillow (`<= 768px` longest edge, JPEG quality `80`, compositing alpha modes `RGBA`/`LA`/`PA`/transparent `P` onto white RGB) compresses again if needed before Gemini Vision extracts OCR text + visual cues and evaluates caption + OCR through baseline and slang RAG.
 - **Audio (`POST /api/v1/moderate/media`, `media_type="audio"`):** Transcribes audio via Groq Whisper (`whisper-large-v3-turbo`, `verbose_json` with segment timestamps), normalizes uncommon containers to `.mp3` when FFmpeg is available, and sends timestamped transcript segments to Gemini (no raw audio bytes sent to Gemini).
-- **Video (`POST /api/v1/moderate/media`, `media_type="video"`):** Uses FFmpeg (auto-resolved via `PATH`, WinGet, Scoop, Chocolatey, or standard Windows paths) to extract a 16kHz mono `.mp3` (`64k`) audio track and up to **4** evenly spaced JPEG keyframes (`<= 512px` width, `-q:v 5`) with exact `timestamp_sec`, transcribes audio with Groq Whisper, and judges keyframes + timestamped transcript together. Temporary directories are cleaned up via `tempfile.TemporaryDirectory()`.
+- **Video (`POST /api/v1/moderate/media`, `media_type="video"`):** Uses FFmpeg (auto-resolved via `PATH`, WinGet, Scoop, Chocolatey, or standard Windows paths) to extract a 16kHz mono `.mp3` (`64k`) audio track and up to **4** evenly spaced JPEG keyframes (`<= 512px` width, `-q:v 5`) with exact `timestamp_sec` **in parallel** (`ThreadPoolExecutor(max_workers=2)`), transcribes audio with Groq Whisper, and judges keyframes + timestamped transcript together. Temporary directories are cleaned up via `tempfile.TemporaryDirectory()`.
 
 ### Dialect Knowledge Base & Calibration
 
@@ -70,14 +73,14 @@ Configure `VITE_API_URL` if the backend is not on `http://localhost:8000`.
 
 ## Verified Benchmark (`backend/data/last_benchmark.json`)
 
-Latest live run (`2026-12-30T20:44:19Z`, `10/10` evaluated, `max_workers=2`, `gemini-3.5-flash-lite`):
+Latest live run (`2026-12-30T21:02:49Z`, `10/10` evaluated, `max_workers=2`, `perf/two-tier-cascade`):
 
 | Metric | VaaniGuard | Static Keyword Baseline |
 | --- | ---: | ---: |
 | Overall Match Accuracy | **100.0%** (`10/10`) | 20.0% (`2/10`) |
 | Benign Banter False Positive Rate | **0.0%** | 100.0% |
 | Coded Abuse Recall | **100.0%** | 50.0% |
-| Avg Processing Latency | `6166.4 ms` | — |
+| Avg Processing Latency | `4531.1 ms` | — |
 
 Per-dialect accuracy:
 
@@ -88,4 +91,4 @@ Per-dialect accuracy:
 | `bn-EN` | 1 | **1/1 (100.0%)** | 0/1 (0.0%) |
 | `ta-EN` | 1 | **1/1 (100.0%)** | 0/1 (0.0%) |
 
-> Note: Average latency (`6166.4 ms`) reflects occasional upstream transient `503`/`429` retry backoffs (non-retried cases completed in `2925–5011 ms`).
+> Note: All 10 eval cases intentionally hit Tier-2 (`tier2_deep`) due to keyword triggers, slang KB hits, or prior turns; average latency (`4531.1 ms`) includes one upstream transient retry on `eval_10` (`14813 ms`, while the other 9 cases averaged `3388.7 ms`). Clean plain-English requests eligible for Tier-1 (`tier1_fast`) resolve via Groq `qwen/qwen3.8-27b` (`405–413 ms` warm direct latency).
