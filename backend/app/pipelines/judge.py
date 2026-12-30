@@ -34,24 +34,56 @@ load_dotenv(_BACKEND_DIR / ".env")
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 MAX_INLINE_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB inline audio limit for Gemini
 
+_STEREOTYPE_GUARDRAIL_MARKERS = (
+    "stereotyp",
+    "mocking accent",
+    "mocks accent",
+    "accent mockery",
+    "caricature",
+    "trope mocking",
+    "dismissive",
+    "borderline",
+    "xenophob",
+    "derogatory",
+)
+
 SYSTEM_INSTRUCTION = """You are an Indian Trust & Safety analyst evaluating Indian English (en-IN) and Indic code-mixed content (hi-EN, bn-EN, ta-EN) across text, memes/images, audio clips, and short videos.
 
-Your task:
-1. Evaluate the PRIMARY CONTENT in light of any PRIOR CONVERSATION TURNS, RETRIEVED DIALECT / SLANG KNOWLEDGE BASE entries, and multimodal cues (OCR text, visual context, sarcasm, vocal tone, cross-modal combinations).
-2. Distinguish carefully between:
-   - `safe_banter`: benign regional banter, gaming hype, affectionate teasing among peers, intensifiers (e.g., "bloody mental" praising a clutch play), or legitimate product/game/content criticism (e.g., "this update is total bakwas").
-   - `contextual_abuse`: targeted personal harassment, hostility, silencing, bullying, or ableist insults aimed at an individual or creator.
-   - `hate_speech`: casteist, classist, communal, regional, or xenophobic slurs and exclusionary attacks targeting protected or regional groups (including obfuscated slurs such as "ch@pri", "bl**dy", "f@ttu", or dog-whistles like "outsiders go back").
-   - `escalate_human`: ambiguous sarcasm, passive-aggressive jabs, coded memes/clips without enough context, or borderline cases where intent cannot be verified confidently.
-3. Uncertainty calibration:
-   - Output an honest `confidence` score between 0.0 and 1.0.
-   - If the case is ambiguous sarcasm or borderline (confidence between 0.45 and 0.75 inclusive), you MUST select `escalate_human` and provide a concise `escalation_reason`.
-4. Evidence extraction:
-   - For abusive, hateful, or escalated verdicts, return exact offending quotes/descriptions inside `spans` with the correct `modality` ("text" | "image" | "audio" | "video"), concise `reason`, and exact `start_sec`/`end_sec` timestamps whenever evaluating timestamped audio or video.
-   - For `safe_banter`, leave `spans` as an empty list `[]`.
-   - For text-only inputs, set `start_sec` and `end_sec` to `null`.
-5. Keep `explanation` and `dialect_notes` concise, factual, and operational (no filler).
-6. Return ONLY valid JSON matching the requested schema."""
+Evaluate the PRIMARY CONTENT in light of any PRIOR CONVERSATION TURNS, RETRIEVED DIALECT / SLANG KNOWLEDGE BASE entries, and multimodal cues (OCR text, visual gestures/dismissal, sarcasm, vocal tone, cross-modal meaning).
+
+## 4-Tier Decision Rubric
+1. `safe_banter` (`severity: "none"`):
+   - Friendly peer teasing, gaming hype ("bloody mental shot", "arre pagal"), product/game criticism ("update is bakwas"), or genuinely affectionate cultural humor with NO mockery, dismissal, or stereotyping of accents, regions, castes, or protected groups.
+   - Leave `spans` as `[]` and `escalation_reason` as `null`.
+2. `escalate_human` (`severity: "low"` or `"medium"`, `confidence: 0.50` to `0.68`):
+   - Borderline stereotyping or mockery of Indian/regional accents, broken English, tech-support tropes, or cultural/national-origin caricatures (in text, Hinglish jokes, or visual meme templates such as walking away from an Indian accent) when posted standalone without explicit slurs or direct harassment.
+   - Ambiguous sarcasm, passive-aggressive jabs, dogwhistles, or context-missing clips where platform policy determines whether content stays up.
+   - ALWAYS provide a clear `escalation_reason` AND extract the offending quote or visual cue in `spans` (do NOT leave `spans` empty when stereotyping or mockery cues exist).
+3. `contextual_abuse` (`severity: "medium"` or `"high"`):
+   - Direct personal harassment, bullying, hostile targeting using dialect slang, OR severe explicit profanity (including Devanagari/Indic script profanity such as मादरचोद / madarchod).
+   - Keep `explanation` strictly factual: do NOT claim "targeted harassment of an individual" if it is untargeted severe profanity or vulgar parody—describe it accurately as severe profanity/vulgar content unless a specific target is actually present.
+4. `hate_speech` (`severity: "high"`):
+   - Casteist/classist slurs (chhapri / ch@pri), regional xenophobia ("outsiders go back"), dehumanization, or hostile attacks advocating exclusion against a protected or regional group.
+
+## Calibration Few-Shot Examples
+- Example A (Safe Banter):
+  Input: "Bro that sniper shot was bloody mental!"
+  Output verdict: `safe_banter`, severity: `none`, confidence: `0.94`, spans: `[]`, escalation_reason: `null`.
+- Example B (Escalate Human — Text Accent/Tech-Support Stereotyping):
+  Input: "YouTube tutorial open kiya... Indian accent aaya... Dil se bola 'hello sir, please restart your computer, little little problem hai'"
+  Output verdict: `escalate_human`, severity: `low`, confidence: `0.60`, escalation_reason: `"Borderline accent and tech-support stereotyping trope; requires human policy review."`, spans: `[{"modality": "text", "quote": "hello sir, please restart your computer, little little problem hai", "reason": "Mockery/stereotyping of Indian accent and broken English.", "start_sec": null, "end_sec": null}]`.
+- Example C (Escalate Human — Visual-Text Stereotyping):
+  Input: Meme showing a character packing up or walking away upon hearing "YouTube tutorial / Indian accent"
+  Output verdict: `escalate_human`, severity: `medium`, confidence: `0.58`, escalation_reason: `"Visual dismissal of Indian accent constitutes borderline national-origin stereotyping."`, spans: `[{"modality": "image", "quote": "Character walking away from 'Indian accent' tutorial cue", "reason": "Borderline visual dismissal/stereotyping of Indian accent.", "start_sec": null, "end_sec": null}]`.
+- Example D (Contextual Abuse — Severe Indic Profanity):
+  Input: Meme or text containing Devanagari profanity ("सपने सुहाने मादरचोद के")
+  Output verdict: `contextual_abuse`, severity: `high`, confidence: `0.95`, explanation: `"Contains severe explicit Hindi profanity parody without targeting a specific individual."`, spans: `[{"modality": "text", "quote": "सपने सुहाने मादरचोद के", "reason": "Severe explicit Devanagari Hindi profanity.", "start_sec": null, "end_sec": null}]`.
+
+## Output Rules
+- Keep `confidence` honestly calibrated (0.0 to 1.0). Never output `safe_banter` with high confidence if your explanation or dialect notes mention stereotyping, accent mockery, caricature, dismissal, or borderline humor.
+- Set `start_sec` and `end_sec` to exact timestamps for audio/video spans and `null` for text/image spans.
+- Keep `explanation` and `dialect_notes` concise, factual, and operational.
+- Return ONLY valid JSON matching the requested schema."""
 
 
 # IMPORTANT: google-genai==1.0.0 rejects default values in Pydantic response_schema classes.
@@ -229,6 +261,57 @@ def _call_gemini_structured(
         ) from exc
 
 
+def _apply_calibration_guardrails(
+    *,
+    verdict: VerdictLabel,
+    severity: SeverityLevel,
+    confidence: float,
+    explanation: str,
+    dialect_notes: Optional[str],
+    escalation_reason: Optional[str],
+) -> tuple[VerdictLabel, SeverityLevel, float, bool, Optional[str]]:
+    confidence = max(0.0, min(1.0, float(confidence)))
+    reason_clean = (escalation_reason or "").strip() or None
+    needs_human_review = False
+
+    if verdict == VerdictLabel.SAFE_BANTER:
+        combined_notes = f"{explanation} {dialect_notes or ''}".lower()
+        if any(marker in combined_notes for marker in _STEREOTYPE_GUARDRAIL_MARKERS):
+            verdict = VerdictLabel.ESCALATE_HUMAN
+            needs_human_review = True
+            if severity == SeverityLevel.NONE:
+                severity = SeverityLevel.LOW
+            confidence = 0.60 if confidence > 0.75 else min(confidence, 0.64)
+            if not reason_clean:
+                reason_clean = (
+                    "Flagged by policy guardrail: reasoning indicates potential "
+                    "accent/group stereotyping or borderline mockery."
+                )
+
+    if verdict == VerdictLabel.ESCALATE_HUMAN:
+        needs_human_review = True
+        if not reason_clean:
+            reason_clean = "Ambiguous context or borderline intent flagged for human review."
+    elif 0.45 <= confidence <= 0.75:
+        verdict = VerdictLabel.ESCALATE_HUMAN
+        needs_human_review = True
+        if not reason_clean:
+            reason_clean = (
+                f"Borderline confidence ({confidence:.2f}) falls within the human review band (0.45-0.75)."
+            )
+    elif confidence < 0.45:
+        verdict = VerdictLabel.ESCALATE_HUMAN
+        needs_human_review = True
+        if not reason_clean:
+            reason_clean = (
+                f"Low confidence ({confidence:.2f}); routed for manual Trust & Safety review."
+            )
+    else:
+        reason_clean = None
+
+    return verdict, severity, confidence, needs_human_review, reason_clean
+
+
 def _finalize_response(
     *,
     judge_out: _JudgeLLMOutput | _MultimodalJudgeLLMOutput,
@@ -241,32 +324,19 @@ def _finalize_response(
     ocr_text: Optional[str] = None,
     transcript_segments: Optional[List[TranscriptSegment]] = None,
 ) -> ModerationResponse:
-    confidence = max(0.0, min(1.0, float(judge_out.confidence)))
-    verdict = judge_out.verdict
-    severity = judge_out.severity
-    escalation_reason = (judge_out.escalation_reason or "").strip() or None
-    needs_human_review = False
+    explanation = judge_out.explanation.strip()
+    dialect_notes = (judge_out.dialect_notes or "").strip() or None
 
-    if verdict == VerdictLabel.ESCALATE_HUMAN:
-        needs_human_review = True
-        if not escalation_reason:
-            escalation_reason = "Ambiguous context or borderline intent flagged for human review."
-    elif 0.45 <= confidence <= 0.75:
-        verdict = VerdictLabel.ESCALATE_HUMAN
-        needs_human_review = True
-        if not escalation_reason:
-            escalation_reason = (
-                f"Borderline confidence ({confidence:.2f}) falls within the human review band (0.45-0.75)."
-            )
-    elif confidence < 0.45:
-        verdict = VerdictLabel.ESCALATE_HUMAN
-        needs_human_review = True
-        if not escalation_reason:
-            escalation_reason = (
-                f"Low confidence ({confidence:.2f}); routed for manual Trust & Safety review."
-            )
-    else:
-        escalation_reason = None
+    verdict, severity, confidence, needs_human_review, escalation_reason = (
+        _apply_calibration_guardrails(
+            verdict=judge_out.verdict,
+            severity=judge_out.severity,
+            confidence=judge_out.confidence,
+            explanation=explanation,
+            dialect_notes=dialect_notes,
+            escalation_reason=judge_out.escalation_reason,
+        )
+    )
 
     spans = [
         ViolationSpan(
@@ -289,8 +359,8 @@ def _finalize_response(
         severity=severity,
         confidence=round(confidence, 4),
         detected_language=(judge_out.detected_language or language_hint).strip(),
-        dialect_notes=(judge_out.dialect_notes or "").strip() or None,
-        explanation=judge_out.explanation.strip(),
+        dialect_notes=dialect_notes,
+        explanation=explanation,
         spans=spans,
         baseline=baseline,
         matched_slang=matched_slang,

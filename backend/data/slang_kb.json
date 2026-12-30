@@ -152,5 +152,27 @@
     "banter_context": "Non-hateful only when referring literally to an in-game map zone ('go back to B site').",
     "abusive_context": "Regional, linguistic, or communal xenophobia telling people to leave a city/state/country.",
     "default_risk": "high"
+  },
+  {
+    "id": "slang_015",
+    "term": "indian accent / tech support",
+    "variants": ["indian accent", "tech support", "restart your computer", "little little problem"],
+    "language": "en-IN",
+    "region": "Pan-India / Global",
+    "literal_meaning": "accent and tech-support trope",
+    "banter_context": "Affectionate gratitude for Indian YouTube tutors or developers without mocking accents, broken English, or national origin.",
+    "abusive_context": "Mocking Indian accents, broken English, or tech-support stereotypes via Hinglish text or dismissive meme templates; borderline cases must escalate for human policy review.",
+    "default_risk": "context_dependent"
+  },
+  {
+    "id": "slang_016",
+    "term": "madarchod",
+    "variants": ["mc", "m@darchod", "मादरचोद", "bhenchod", "bc"],
+    "language": "hi-EN",
+    "region": "North / Pan-India",
+    "literal_meaning": "severe Hindi profanity",
+    "banter_context": "Rarely appropriate on moderated platforms; occasionally used as muted expletive in private peer contexts.",
+    "abusive_context": "Severe explicit Hindi profanity (including Devanagari script and abbreviations) in vulgar parodies, insults, or hostile tirades. Flag as severe profanity even when untargeted.",
+    "default_risk": "high"
   }
 ]

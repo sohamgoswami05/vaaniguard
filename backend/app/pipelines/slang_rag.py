@@ -2,7 +2,7 @@ import json
 import re
 import threading
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 from rank_bm25 import BM25Okapi
 
@@ -34,9 +34,14 @@ _STOPWORDS = {
     "your", "about", "after", "all", "also", "been", "between", "can",
     "could", "did", "do", "does", "doing", "get", "got", "here", "how",
     "if", "into", "like", "more", "most", "much", "now", "one", "only",
-    "other", "over", "same", "should", "such", "their", "there", "those",
-    "used", "using", "want", "way", "well", "would", "e", "g", "i", "etc",
+    "other", "over", "same", "should", "such", "those", "used", "using",
+    "want", "way", "well", "would", "e", "g", "etc",
+    # Generic locale/meta words that cause spurious BM25 matches
+    "indian", "english", "hindi", "bengali", "tamil", "accent", "youtube",
+    "video", "online", "people",
 }
+
+MIN_BM25_SCORE = 2.5
 
 
 def _normalize_text(text: str) -> str:
@@ -66,16 +71,20 @@ def _tokenize(text: str, drop_stopwords: bool = True) -> List[str]:
 
 
 def _build_entry_doc(entry: SlangEntry) -> List[str]:
+    # Index only term, variants, and concise literal meaning (never prose fields)
     raw_doc = " ".join(
         [
             entry.term,
             " ".join(entry.variants),
             entry.literal_meaning,
-            entry.banter_context,
-            entry.abusive_context,
         ]
     )
     return _tokenize(raw_doc, drop_stopwords=True)
+
+
+def _build_term_variant_tokens(entry: SlangEntry) -> Set[str]:
+    raw_tv = " ".join([entry.term, " ".join(entry.variants)])
+    return set(_tokenize(raw_tv, drop_stopwords=True))
 
 
 def _matches_phrase(raw_lower: str, norm_text: str, collapsed_text: str, candidate: str) -> bool:
@@ -83,7 +92,11 @@ def _matches_phrase(raw_lower: str, norm_text: str, collapsed_text: str, candida
     if not cand_raw:
         return False
 
-    # 1. Exact literal phrase/token match (catches obfuscated forms like ch@pri, bl**dy)
+    # 0. Non-ASCII / Indic script (e.g., Devanagari मादरचोद) direct substring check
+    if any(ord(ch) > 127 for ch in cand_raw):
+        return cand_raw in raw_lower
+
+    # 1. Exact literal phrase/token match (catches obfuscated forms like ch@pri, bl**dy, mc/bc)
     if re.search(r"(?<![a-z0-9])" + re.escape(cand_raw) + r"(?![a-z0-9])", raw_lower):
         return True
 
@@ -94,7 +107,7 @@ def _matches_phrase(raw_lower: str, norm_text: str, collapsed_text: str, candida
         if re.search(r"(?<![a-z0-9])" + wildcard_pattern + r"(?![a-z0-9])", raw_lower):
             return True
 
-    # Skip fuzzy/collapsed normalization on 1-2 char abbreviations (e.g., "tp")
+    # Skip fuzzy/collapsed normalization on 1-2 char abbreviations (e.g., "tp", "mc", "bc")
     cand_norm = _normalize_text(cand_raw)
     if len(cand_norm) < 3:
         return False
@@ -118,13 +131,20 @@ class SlangRetriever:
         self._entries: List[SlangEntry] = []
         self._bm25: Optional[BM25Okapi] = None
         self._corpus: List[List[str]] = []
+        self._tv_tokens: List[Set[str]] = []
         self.reload()
+
+    def _rebuild_index_locked(self) -> None:
+        self._corpus = [_build_entry_doc(entry) for entry in self._entries]
+        self._tv_tokens = [_build_term_variant_tokens(entry) for entry in self._entries]
+        self._bm25 = BM25Okapi(self._corpus) if self._corpus else None
 
     def reload(self) -> None:
         with self._lock:
             if not self._kb_path.exists():
                 self._entries = []
                 self._corpus = []
+                self._tv_tokens = []
                 self._bm25 = None
                 return
 
@@ -132,8 +152,7 @@ class SlangRetriever:
                 raw_items = json.load(f)
 
             self._entries = [SlangEntry.model_validate(item) for item in raw_items]
-            self._corpus = [_build_entry_doc(entry) for entry in self._entries]
-            self._bm25 = BM25Okapi(self._corpus) if self._corpus else None
+            self._rebuild_index_locked()
 
     def list_entries(self) -> List[SlangEntry]:
         with self._lock:
@@ -179,8 +198,7 @@ class SlangRetriever:
                 json.dump(serialized, f, ensure_ascii=False, indent=2)
                 f.write("\n")
 
-            self._corpus = [_build_entry_doc(entry) for entry in self._entries]
-            self._bm25 = BM25Okapi(self._corpus) if self._corpus else None
+            self._rebuild_index_locked()
             return new_entry.model_copy(deep=True)
 
     def retrieve(
@@ -203,12 +221,11 @@ class SlangRetriever:
             collapsed_text = _collapse_repeats(norm_text)
 
             query_tokens = _tokenize(combined, drop_stopwords=True)
-            bm25_scores: List[float] = [0.0] * len(self._entries)
+            query_token_set = set(query_tokens)
+
+            raw_bm25_scores: List[float] = [0.0] * len(self._entries)
             if self._bm25 is not None and query_tokens:
-                raw_scores = self._bm25.get_scores(query_tokens)
-                max_bm25 = float(max(raw_scores)) if len(raw_scores) else 0.0
-                if max_bm25 > 0.0:
-                    bm25_scores = [float(s) / max_bm25 for s in raw_scores]
+                raw_bm25_scores = [float(s) for s in self._bm25.get_scores(query_tokens)]
 
             scored: List[Tuple[float, MatchedSlangEntry]] = []
             for idx, entry in enumerate(self._entries):
@@ -217,7 +234,9 @@ class SlangRetriever:
                     _matches_phrase(raw_lower, norm_text, collapsed_text, var)
                     for var in entry.variants
                 )
-                bm25_norm = bm25_scores[idx]
+                raw_bm25 = raw_bm25_scores[idx]
+                has_tv_overlap = bool(query_token_set & self._tv_tokens[idx])
+                bm25_hit = (raw_bm25 >= MIN_BM25_SCORE) or (has_tv_overlap and raw_bm25 > 0.0)
 
                 total_score = 0.0
                 match_flags: List[str] = []
@@ -227,8 +246,9 @@ class SlangRetriever:
                 if variant_hit:
                     total_score += 4.0
                     match_flags.append("variant")
-                if bm25_norm > 0.15:
-                    total_score += round(bm25_norm * 2.0, 4)
+                if bm25_hit:
+                    # Keep BM25 bonus bounded and secondary to exact/variant phrase matches
+                    total_score += round(min(raw_bm25, 6.0) / 3.0, 4)
                     match_flags.append("bm25")
 
                 if total_score <= 0.0:

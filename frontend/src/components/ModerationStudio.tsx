@@ -628,7 +628,12 @@ export default function ModerationStudio({
                   id="primary-message"
                   rows={4}
                   value={content}
-                  onChange={(e) => setContent(e.target.value)}
+                  onChange={(e) => {
+                    setContent(e.target.value);
+                    if (selectedPresetId) {
+                      setSelectedPresetId("");
+                    }
+                  }}
                   placeholder="Paste comment, chat line, or code-mixed utterance to evaluate..."
                   className="w-full resize-y rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-500 focus:outline-none"
                 />
