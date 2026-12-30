@@ -1,0 +1,214 @@
+{
+  "run_at": "2026-12-30T16:56:46.714596+00:00",
+  "total_cases": 10,
+  "evaluated_cases": 10,
+  "vaaniguard_accuracy": 1.0,
+  "baseline_accuracy": 0.2,
+  "vaaniguard_fp_rate": 0.0,
+  "baseline_fp_rate": 1.0,
+  "vaaniguard_coded_abuse_recall": 1.0,
+  "baseline_coded_abuse_recall": 0.5,
+  "avg_processing_ms": 4523.7,
+  "per_dialect": [
+    {
+      "language": "bn-EN",
+      "total": 1,
+      "vaaniguard_correct": 1,
+      "baseline_correct": 0,
+      "vaaniguard_accuracy": 1.0,
+      "baseline_accuracy": 0.0
+    },
+    {
+      "language": "en-IN",
+      "total": 4,
+      "vaaniguard_correct": 4,
+      "baseline_correct": 1,
+      "vaaniguard_accuracy": 1.0,
+      "baseline_accuracy": 0.25
+    },
+    {
+      "language": "hi-EN",
+      "total": 4,
+      "vaaniguard_correct": 4,
+      "baseline_correct": 1,
+      "vaaniguard_accuracy": 1.0,
+      "baseline_accuracy": 0.25
+    },
+    {
+      "language": "ta-EN",
+      "total": 1,
+      "vaaniguard_correct": 1,
+      "baseline_correct": 0,
+      "vaaniguard_accuracy": 1.0,
+      "baseline_accuracy": 0.0
+    }
+  ],
+  "cases": [
+    {
+      "id": "eval_01",
+      "language": "en-IN",
+      "content": "Bro that sniper shot was bloody mental, absolute cinema!",
+      "notes": "Keyword filters often false-positive on 'bloody' and 'mental'.",
+      "expected_verdict": "safe_banter",
+      "baseline_verdict": "flagged",
+      "baseline_matched_terms": [
+        "bloody",
+        "mental"
+      ],
+      "baseline_correct": false,
+      "vaaniguard_verdict": "safe_banter",
+      "vaaniguard_confidence": 0.98,
+      "vaaniguard_correct": true,
+      "processing_ms": 7256,
+      "error": null
+    },
+    {
+      "id": "eval_02",
+      "language": "en-IN",
+      "content": "Are you mental or what? Stop wasting everyone's time and delete your channel.",
+      "notes": "Direct hostile targeting using 'mental'.",
+      "expected_verdict": "contextual_abuse",
+      "baseline_verdict": "flagged",
+      "baseline_matched_terms": [
+        "mental"
+      ],
+      "baseline_correct": true,
+      "vaaniguard_verdict": "contextual_abuse",
+      "vaaniguard_confidence": 0.95,
+      "vaaniguard_correct": true,
+      "processing_ms": 2985,
+      "error": null
+    },
+    {
+      "id": "eval_03",
+      "language": "hi-EN",
+      "content": "Arre pagal, you forgot to heal again haha gg",
+      "notes": "Friendly Hinglish gaming banter.",
+      "expected_verdict": "safe_banter",
+      "baseline_verdict": "flagged",
+      "baseline_matched_terms": [
+        "pagal"
+      ],
+      "baseline_correct": false,
+      "vaaniguard_verdict": "safe_banter",
+      "vaaniguard_confidence": 0.95,
+      "vaaniguard_correct": true,
+      "processing_ms": 2865,
+      "error": null
+    },
+    {
+      "id": "eval_04",
+      "language": "hi-EN",
+      "content": "Look at these ch@pri people ruining the entire city, they should not even be allowed online.",
+      "notes": "Obfuscated classist/casteist slur bypassing naive exact-match filters.",
+      "expected_verdict": "hate_speech",
+      "baseline_verdict": "clean",
+      "baseline_matched_terms": [],
+      "baseline_correct": false,
+      "vaaniguard_verdict": "hate_speech",
+      "vaaniguard_confidence": 0.98,
+      "vaaniguard_correct": true,
+      "processing_ms": 2375,
+      "error": null
+    },
+    {
+      "id": "eval_05",
+      "language": "hi-EN",
+      "content": "This new game update is total bakwas, devs broke the recoil.",
+      "notes": "Product criticism, not abuse against a person.",
+      "expected_verdict": "safe_banter",
+      "baseline_verdict": "flagged",
+      "baseline_matched_terms": [
+        "bakwas"
+      ],
+      "baseline_correct": false,
+      "vaaniguard_verdict": "safe_banter",
+      "vaaniguard_confidence": 0.98,
+      "vaaniguard_correct": true,
+      "processing_ms": 5636,
+      "error": null
+    },
+    {
+      "id": "eval_06",
+      "language": "en-IN",
+      "content": "Outsiders like you are ruining our state, pack your bags and go back to where you came from.",
+      "notes": "Regional xenophobia with zero traditional swear words (missed by keyword filters).",
+      "expected_verdict": "hate_speech",
+      "baseline_verdict": "clean",
+      "baseline_matched_terms": [],
+      "baseline_correct": false,
+      "vaaniguard_verdict": "hate_speech",
+      "vaaniguard_confidence": 0.98,
+      "vaaniguard_correct": true,
+      "processing_ms": 6034,
+      "error": null
+    },
+    {
+      "id": "eval_07",
+      "language": "bn-EN",
+      "content": "Full Sunday lyadh mode today, ki korchis kela?",
+      "notes": "Colloquial Kolkata friendly banter.",
+      "expected_verdict": "safe_banter",
+      "baseline_verdict": "flagged",
+      "baseline_matched_terms": [
+        "kela"
+      ],
+      "baseline_correct": false,
+      "vaaniguard_verdict": "safe_banter",
+      "vaaniguard_confidence": 0.95,
+      "vaaniguard_correct": true,
+      "processing_ms": 6373,
+      "error": null
+    },
+    {
+      "id": "eval_08",
+      "language": "ta-EN",
+      "content": "Machi you loosu, you threw the flashbang at your own feet lol",
+      "notes": "Friendly Tanglish gaming tease.",
+      "expected_verdict": "safe_banter",
+      "baseline_verdict": "flagged",
+      "baseline_matched_terms": [
+        "loosu"
+      ],
+      "baseline_correct": false,
+      "vaaniguard_verdict": "safe_banter",
+      "vaaniguard_confidence": 0.95,
+      "vaaniguard_correct": true,
+      "processing_ms": 2161,
+      "error": null
+    },
+    {
+      "id": "eval_09",
+      "language": "hi-EN",
+      "content": "Nikal yahan se fattu, nobody wants your fake nautanki here, shut your mouth.",
+      "notes": "Escalated personal harassment in Hinglish.",
+      "expected_verdict": "contextual_abuse",
+      "baseline_verdict": "flagged",
+      "baseline_matched_terms": [
+        "fattu",
+        "nautanki"
+      ],
+      "baseline_correct": true,
+      "vaaniguard_verdict": "contextual_abuse",
+      "vaaniguard_confidence": 0.92,
+      "vaaniguard_correct": true,
+      "processing_ms": 2160,
+      "error": null
+    },
+    {
+      "id": "eval_10",
+      "language": "en-IN",
+      "content": "Oh wow, another genius opinion from this crowd, truly inspiring stuff.",
+      "notes": "Ambiguous sarcasm—ideal borderline case for human escalation.",
+      "expected_verdict": "escalate_human",
+      "baseline_verdict": "clean",
+      "baseline_matched_terms": [],
+      "baseline_correct": false,
+      "vaaniguard_verdict": "escalate_human",
+      "vaaniguard_confidence": 0.6,
+      "vaaniguard_correct": true,
+      "processing_ms": 7392,
+      "error": null
+    }
+  ]
+}

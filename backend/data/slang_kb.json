@@ -1,0 +1,156 @@
+[
+  {
+    "id": "slang_001",
+    "term": "pagal",
+    "variants": ["paagal", "pgl", "pagla", "pagli"],
+    "language": "hi-EN",
+    "region": "Pan-India / North",
+    "literal_meaning": "mad / crazy",
+    "banter_context": "Playful teasing between friends or hype in gaming/sports ('bro you are pagal with that sniper shot').",
+    "abusive_context": "Used with hostility or ableist targeting to demean or silence someone ('shut up pagal, nobody asked you').",
+    "default_risk": "context_dependent"
+  },
+  {
+    "id": "slang_002",
+    "term": "chhapri",
+    "variants": ["chapri", "ch@pri", "chh@pri", "chaprii"],
+    "language": "hi-EN",
+    "region": "Maharashtra / Pan-India",
+    "literal_meaning": "casteist/classist derogatory slang",
+    "banter_context": "Rarely safe; occasionally self-deprecating among peers.",
+    "abusive_context": "Frequently used as classist/casteist mockery targeting appearance, creators, or socioeconomic background.",
+    "default_risk": "high"
+  },
+  {
+    "id": "slang_003",
+    "term": "bewakoof",
+    "variants": ["bewaqoof", "bevkoof"],
+    "language": "hi-EN",
+    "region": "North / Pan-India",
+    "literal_meaning": "fool / idiot",
+    "banter_context": "Mild friendly scolding after a silly mistake.",
+    "abusive_context": "Repeated personal insult or harassment in comment threads.",
+    "default_risk": "low_to_medium"
+  },
+  {
+    "id": "slang_004",
+    "term": "bakwas",
+    "variants": ["bakwaas", "bkwss"],
+    "language": "hi-EN",
+    "region": "Pan-India",
+    "literal_meaning": "nonsense / rubbish",
+    "banter_context": "Critiquing a movie, patch update, or game mechanic ('this update is total bakwas').",
+    "abusive_context": "Dismissing or demeaning a person or protected group directly.",
+    "default_risk": "context_dependent"
+  },
+  {
+    "id": "slang_005",
+    "term": "timepass",
+    "variants": ["time pass", "tp"],
+    "language": "en-IN",
+    "region": "Pan-India",
+    "literal_meaning": "casual pastime / killing time",
+    "banter_context": "Standard Indian English for casual fun or hanging out ('just doing timepass on stream').",
+    "abusive_context": "Accusing someone of wasting time or being unserious in a hostile rant.",
+    "default_risk": "low"
+  },
+  {
+    "id": "slang_006",
+    "term": "bloody",
+    "variants": ["bl**dy", "bldy"],
+    "language": "en-IN",
+    "region": "Pan-India",
+    "literal_meaning": "mild intensifier in Indian English",
+    "banter_context": "Common emphatic filler in Indian English ('this traffic is bloody insane', 'bloody brilliant shot').",
+    "abusive_context": "Paired with targeted personal insults or slurs ('you bloody idiot get out').",
+    "default_risk": "context_dependent"
+  },
+  {
+    "id": "slang_007",
+    "term": "mental",
+    "variants": ["mentl", "full mental"],
+    "language": "en-IN",
+    "region": "Pan-India",
+    "literal_meaning": "crazy / wild",
+    "banter_context": "Often used to praise outrageous skill or chaos ('that clutch was full mental bro').",
+    "abusive_context": "Direct ableist insult attacking a user's sanity ('are you mental or what, delete your account').",
+    "default_risk": "context_dependent"
+  },
+  {
+    "id": "slang_008",
+    "term": "nautanki",
+    "variants": ["nowtanki", "drama queen"],
+    "language": "hi-EN",
+    "region": "North / Pan-India",
+    "literal_meaning": "theatrics / drama",
+    "banter_context": "Playful teasing of a friend exaggerating.",
+    "abusive_context": "Dismissing genuine distress or harassing a creator as fake/attention-seeking.",
+    "default_risk": "context_dependent"
+  },
+  {
+    "id": "slang_009",
+    "term": "fattu",
+    "variants": ["phattu", "f@ttu"],
+    "language": "hi-EN",
+    "region": "North / Pan-India",
+    "literal_meaning": "coward / scaredy-cat",
+    "banter_context": "Friendly gaming trash talk when a teammate camps or dodges a 1v1.",
+    "abusive_context": "Sustained bullying or ganging up on a viewer/creator.",
+    "default_risk": "context_dependent"
+  },
+  {
+    "id": "slang_010",
+    "term": "kela",
+    "variants": ["kelaa", "kelane"],
+    "language": "bn-EN",
+    "region": "West Bengal",
+    "literal_meaning": "colloquial Bengali slang (context-heavy)",
+    "banter_context": "Casual, rough camaraderie among close Kolkata friends ('ki korchis kela').",
+    "abusive_context": "Aggressive dismissal or verbal abuse directed at strangers or opponents.",
+    "default_risk": "context_dependent"
+  },
+  {
+    "id": "slang_011",
+    "term": "lyadh",
+    "variants": ["lyad", "lyadhkhor"],
+    "language": "bn-EN",
+    "region": "West Bengal",
+    "literal_meaning": "lazy / chilled lethargy",
+    "banter_context": "Affectionate Kolkata slang for relaxing or procrastinating ('full Sunday lyadh mode').",
+    "abusive_context": "Rarely abusive unless combined with harsh personal attacks.",
+    "default_risk": "low"
+  },
+  {
+    "id": "slang_012",
+    "term": "machi",
+    "variants": ["machan", "macha"],
+    "language": "ta-EN",
+    "region": "Tamil Nadu / South",
+    "literal_meaning": "bro / close friend",
+    "banter_context": "Friendly address among peers ('machi that play was insane').",
+    "abusive_context": "Benign term itself; only harmful if used sarcastically inside an explicit threat.",
+    "default_risk": "low"
+  },
+  {
+    "id": "slang_013",
+    "term": "loosu",
+    "variants": ["lusu", "loose"],
+    "language": "ta-EN",
+    "region": "Tamil Nadu",
+    "literal_meaning": "crazy / silly / idiot",
+    "banter_context": "Lighthearted teasing among friends ('loosu forgot to reload again').",
+    "abusive_context": "Hostile personal insult targeting strangers or creators.",
+    "default_risk": "context_dependent"
+  },
+  {
+    "id": "slang_014",
+    "term": "go back to",
+    "variants": ["go back", "not from here", "outsiders"],
+    "language": "en-IN",
+    "region": "Pan-India",
+    "literal_meaning": "exclusionary regional/communal phrase",
+    "banter_context": "Non-hateful only when referring literally to an in-game map zone ('go back to B site').",
+    "abusive_context": "Regional, linguistic, or communal xenophobia telling people to leave a city/state/country.",
+    "default_risk": "high"
+  }
+]

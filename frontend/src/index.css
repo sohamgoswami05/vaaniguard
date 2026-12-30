@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #F8FAFC;
+  --bg-card: #FFFFFF;
+  --ink-primary: #1E293B;
+  --ink-muted: #64748B;
+  --border-subtle: #E2E8F0;
+  --accent-emerald: #10B981;
+  --accent-crimson: #DC2626;
+  --accent-amber: #D97706;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}

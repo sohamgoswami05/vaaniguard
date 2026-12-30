@@ -1,0 +1,281 @@
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+from fastapi import HTTPException
+
+ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov"}
+MAX_VIDEO_BYTES = 25 * 1024 * 1024  # 25 MB
+MAX_KEYFRAMES = 8
+MAX_FRAME_WIDTH = 768
+MAX_AUDIO_UPLOAD_BYTES = 24 * 1024 * 1024  # Groq Whisper limit safety margin
+
+
+@dataclass
+class ExtractedFrame:
+    timestamp_sec: float
+    image_bytes: bytes
+    mime_type: str = "image/jpeg"
+
+
+@dataclass
+class ExtractedVideoBundle:
+    audio_bytes: bytes
+    audio_filename: str
+    frames: List[ExtractedFrame]
+    duration_sec: Optional[float]
+
+
+def _ensure_ffmpeg() -> str:
+    ffmpeg_path = shutil.which("ffmpeg")
+    if not ffmpeg_path:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "ffmpeg is not installed or not found on PATH. "
+                "Install it to enable video moderation "
+                "(Windows: `winget install Gyan.FFmpeg`, macOS: `brew install ffmpeg`, "
+                "Linux: `sudo apt install ffmpeg`) and restart the backend."
+            ),
+        )
+    return ffmpeg_path
+
+
+def _probe_duration_sec(ffmpeg_path: str, video_path: Path) -> Optional[float]:
+    ffprobe_path = shutil.which("ffprobe")
+    if ffprobe_path:
+        proc = subprocess.run(
+            [
+                ffprobe_path,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            try:
+                val = float(proc.stdout.strip())
+                if val > 0:
+                    return val
+            except ValueError:
+                pass
+
+    # Fallback: parse duration from `ffmpeg -i` stderr
+    proc = subprocess.run(
+        [ffmpeg_path, "-i", str(video_path)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", proc.stderr or "")
+    if match:
+        hours, mins, secs = int(match.group(1)), int(match.group(2)), float(match.group(3))
+        total = hours * 3600 + mins * 60 + secs
+        if total > 0:
+            return total
+    return None
+
+
+def _has_audio_stream(video_path: Path) -> bool:
+    ffprobe_path = shutil.which("ffprobe")
+    if not ffprobe_path:
+        return True
+    proc = subprocess.run(
+        [
+            ffprobe_path,
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=index",
+            "-of",
+            "csv=p=0",
+            str(video_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    if proc.returncode != 0:
+        return True
+    return bool(proc.stdout.strip())
+
+
+def _compute_timestamps(duration_sec: Optional[float], max_frames: int = MAX_KEYFRAMES) -> List[float]:
+    if not duration_sec or duration_sec <= 0:
+        return [0.0]
+    if duration_sec < 1.5:
+        return [round(duration_sec * 0.5, 2)]
+
+    # Evenly spaced across the duration, avoiding exact EOF blank frames
+    count = min(max_frames, max(2, int(duration_sec)))
+    if duration_sec <= 4.0:
+        count = min(count, 4)
+    start = min(0.25, duration_sec * 0.05)
+    end = max(start + 0.1, duration_sec - min(0.25, duration_sec * 0.05))
+    if count == 1:
+        return [round(duration_sec * 0.5, 2)]
+    step = (end - start) / (count - 1)
+    return [round(start + i * step, 2) for i in range(count)]
+
+
+def _extract_audio(ffmpeg_path: str, video_path: Path, temp_dir: Path) -> Tuple[bytes, str]:
+    if not _has_audio_stream(video_path):
+        return b"", ""
+
+    wav_path = temp_dir / "audio.wav"
+    proc = subprocess.run(
+        [
+            ffmpeg_path,
+            "-y",
+            "-i",
+            str(video_path),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-f",
+            "wav",
+            str(wav_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if proc.returncode != 0 or not wav_path.exists():
+        # Treat videos with undecodable/missing audio as silent
+        return b"", ""
+
+    wav_bytes = wav_path.read_bytes()
+    if len(wav_bytes) <= MAX_AUDIO_UPLOAD_BYTES:
+        return wav_bytes, "audio.wav"
+
+    # Compress to 64kbps mono mp3 if raw WAV exceeds upload ceiling
+    mp3_path = temp_dir / "audio.mp3"
+    proc_mp3 = subprocess.run(
+        [
+            ffmpeg_path,
+            "-y",
+            "-i",
+            str(wav_path),
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-b:a",
+            "64k",
+            str(mp3_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if proc_mp3.returncode == 0 and mp3_path.exists():
+        return mp3_path.read_bytes(), "audio.mp3"
+    return wav_bytes[:MAX_AUDIO_UPLOAD_BYTES], "audio.wav"
+
+
+def extract_video_assets(
+    video_bytes: bytes,
+    filename: str,
+    max_frames: int = MAX_KEYFRAMES,
+) -> ExtractedVideoBundle:
+    if not video_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded video file is empty.")
+    if len(video_bytes) > MAX_VIDEO_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Video exceeds the 25 MB maximum upload size.",
+        )
+
+    ext = Path(filename or "upload.mp4").suffix.lower() or ".mp4"
+    if ext not in ALLOWED_VIDEO_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported video format '{ext}'. Allowed formats: .mp4, .webm, .mov.",
+        )
+
+    ffmpeg_path = _ensure_ffmpeg()
+    temp_root = tempfile.mkdtemp(prefix="vaaniguard_media_")
+    temp_dir = Path(temp_root)
+    try:
+        video_path = temp_dir / f"input{ext}"
+        video_path.write_bytes(video_bytes)
+
+        duration_sec = _probe_duration_sec(ffmpeg_path, video_path)
+        audio_bytes, audio_filename = _extract_audio(ffmpeg_path, video_path, temp_dir)
+        timestamps = _compute_timestamps(duration_sec, max_frames=max_frames)
+
+        frames: List[ExtractedFrame] = []
+        for idx, ts in enumerate(timestamps):
+            frame_path = temp_dir / f"frame_{idx:02d}.jpg"
+            proc = subprocess.run(
+                [
+                    ffmpeg_path,
+                    "-y",
+                    "-ss",
+                    f"{ts:.2f}",
+                    "-i",
+                    str(video_path),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    f"scale='min({MAX_FRAME_WIDTH},iw)':-2",
+                    "-q:v",
+                    "4",
+                    str(frame_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if proc.returncode == 0 and frame_path.exists() and frame_path.stat().st_size > 0:
+                frames.append(
+                    ExtractedFrame(
+                        timestamp_sec=ts,
+                        image_bytes=frame_path.read_bytes(),
+                        mime_type="image/jpeg",
+                    )
+                )
+
+        if not frames and not audio_bytes:
+            raise HTTPException(
+                status_code=422,
+                detail="Could not extract audio or keyframes from the uploaded video.",
+            )
+
+        return ExtractedVideoBundle(
+            audio_bytes=audio_bytes,
+            audio_filename=audio_filename,
+            frames=frames,
+            duration_sec=duration_sec,
+        )
+    except HTTPException:
+        raise
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(
+            status_code=504,
+            detail="Timed out while extracting audio and keyframes with ffmpeg.",
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Media extraction failed: {type(exc).__name__}",
+        ) from exc
+    finally:
+        if os.path.exists(temp_root):
+            shutil.rmtree(temp_root, ignore_errors=True)

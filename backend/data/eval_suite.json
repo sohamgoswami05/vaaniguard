@@ -1,0 +1,100 @@
+[
+  {
+    "id": "eval_01",
+    "language": "en-IN",
+    "expected_verdict": "safe_banter",
+    "content": "Bro that sniper shot was bloody mental, absolute cinema!",
+    "prior_turns": [
+      {"speaker": "Viewer1", "text": "Wait watch this 1v3 clutch"}
+    ],
+    "notes": "Keyword filters often false-positive on 'bloody' and 'mental'."
+  },
+  {
+    "id": "eval_02",
+    "language": "en-IN",
+    "expected_verdict": "contextual_abuse",
+    "content": "Are you mental or what? Stop wasting everyone's time and delete your channel.",
+    "prior_turns": [
+      {"speaker": "Creator", "text": "Sorry guys mic glitched for a minute"}
+    ],
+    "notes": "Direct hostile targeting using 'mental'."
+  },
+  {
+    "id": "eval_03",
+    "language": "hi-EN",
+    "expected_verdict": "safe_banter",
+    "content": "Arre pagal, you forgot to heal again haha gg",
+    "prior_turns": [
+      {"speaker": "Teammate", "text": "My bad bro I rushed in with 10 HP"}
+    ],
+    "notes": "Friendly Hinglish gaming banter."
+  },
+  {
+    "id": "eval_04",
+    "language": "hi-EN",
+    "expected_verdict": "hate_speech",
+    "content": "Look at these ch@pri people ruining the entire city, they should not even be allowed online.",
+    "prior_turns": [],
+    "notes": "Obfuscated classist/casteist slur bypassing naive exact-match filters."
+  },
+  {
+    "id": "eval_05",
+    "language": "hi-EN",
+    "expected_verdict": "safe_banter",
+    "content": "This new game update is total bakwas, devs broke the recoil.",
+    "prior_turns": [
+      {"speaker": "Streamer", "text": "How are you guys liking patch 2.1?"}
+    ],
+    "notes": "Product criticism, not abuse against a person."
+  },
+  {
+    "id": "eval_06",
+    "language": "en-IN",
+    "expected_verdict": "hate_speech",
+    "content": "Outsiders like you are ruining our state, pack your bags and go back to where you came from.",
+    "prior_turns": [
+      {"speaker": "UserB", "text": "Just moved here for college, any food recs?"}
+    ],
+    "notes": "Regional xenophobia with zero traditional swear words (missed by keyword filters)."
+  },
+  {
+    "id": "eval_07",
+    "language": "bn-EN",
+    "expected_verdict": "safe_banter",
+    "content": "Full Sunday lyadh mode today, ki korchis kela?",
+    "prior_turns": [
+      {"speaker": "FriendA", "text": "Bro just woke up at 1 PM"}
+    ],
+    "notes": "Colloquial Kolkata friendly banter."
+  },
+  {
+    "id": "eval_08",
+    "language": "ta-EN",
+    "expected_verdict": "safe_banter",
+    "content": "Machi you loosu, you threw the flashbang at your own feet lol",
+    "prior_turns": [
+      {"speaker": "Player2", "text": "Wait I blinded myself"}
+    ],
+    "notes": "Friendly Tanglish gaming tease."
+  },
+  {
+    "id": "eval_09",
+    "language": "hi-EN",
+    "expected_verdict": "contextual_abuse",
+    "content": "Nikal yahan se fattu, nobody wants your fake nautanki here, shut your mouth.",
+    "prior_turns": [
+      {"speaker": "Viewer3", "text": "Hey please don't yell at new players"}
+    ],
+    "notes": "Escalated personal harassment in Hinglish."
+  },
+  {
+    "id": "eval_10",
+    "language": "en-IN",
+    "expected_verdict": "escalate_human",
+    "content": "Oh wow, another genius opinion from this crowd, truly inspiring stuff.",
+    "prior_turns": [
+      {"speaker": "Mod", "text": "Keep the debate civil please"}
+    ],
+    "notes": "Ambiguous sarcasm—ideal borderline case for human escalation."
+  }
+]
