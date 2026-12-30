@@ -1,6 +1,6 @@
 import json
-import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -42,6 +42,58 @@ def _load_cached_benchmark() -> Optional[BenchmarkReport]:
 
 def _is_abuse(verdict: VerdictLabel) -> bool:
     return verdict in (VerdictLabel.CONTEXTUAL_ABUSE, VerdictLabel.HATE_SPEECH)
+
+
+def _evaluate_single_preset(preset: EvalPreset) -> BenchmarkCaseResult:
+    baseline = run_keyword_baseline(preset.content)
+    expected = preset.expected_verdict
+
+    if expected == VerdictLabel.SAFE_BANTER:
+        baseline_correct = not baseline.flagged
+    elif _is_abuse(expected):
+        baseline_correct = baseline.flagged
+    else:
+        baseline_correct = False
+
+    vg_verdict: Optional[VerdictLabel] = None
+    vg_confidence: Optional[float] = None
+    vg_correct = False
+    proc_ms = 0
+    error_msg: Optional[str] = None
+
+    req = TextModerationRequest(
+        content=preset.content,
+        prior_turns=preset.prior_turns,
+        language_hint=preset.language,
+        source_platform="livestream_chat",
+    )
+
+    try:
+        res = moderate_text(req)
+        vg_verdict = res.verdict
+        vg_confidence = res.confidence
+        vg_correct = res.verdict == expected
+        proc_ms = res.processing_ms
+    except HTTPException as exc:
+        error_msg = str(exc.detail)
+    except Exception as exc:
+        error_msg = str(exc)
+
+    return BenchmarkCaseResult(
+        id=preset.id,
+        language=preset.language,
+        content=preset.content,
+        notes=preset.notes,
+        expected_verdict=expected,
+        baseline_verdict=baseline.verdict,
+        baseline_matched_terms=baseline.matched_terms,
+        baseline_correct=baseline_correct,
+        vaaniguard_verdict=vg_verdict,
+        vaaniguard_confidence=vg_confidence,
+        vaaniguard_correct=vg_correct,
+        processing_ms=proc_ms,
+        error=error_msg,
+    )
 
 
 @router.get("/metrics/summary", response_model=MetricsSummaryResponse)
@@ -89,9 +141,11 @@ def run_benchmark_suite() -> BenchmarkReport:
     with EVAL_SUITE_PATH.open("r", encoding="utf-8") as f:
         presets = [EvalPreset.model_validate(item) for item in json.load(f)]
 
-    case_results: List[BenchmarkCaseResult] = []
-    latencies: List[int] = []
+    # Bounded concurrency (max_workers=2); executor.map preserves eval_01..eval_10 ordering
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        case_results = list(executor.map(_evaluate_single_preset, presets))
 
+    latencies: List[int] = []
     benign_total = 0
     baseline_fp = 0
     vg_fp = 0
@@ -108,97 +162,50 @@ def run_benchmark_suite() -> BenchmarkReport:
         lambda: {"total": 0, "vg_correct": 0, "baseline_correct": 0}
     )
 
-    for idx, preset in enumerate(presets):
-        baseline = run_keyword_baseline(preset.content)
-        expected = preset.expected_verdict
+    for res in case_results:
+        expected = res.expected_verdict
+        baseline_flagged = res.baseline_verdict == "flagged"
+        vg_verdict = res.vaaniguard_verdict
 
-        if expected == VerdictLabel.SAFE_BANTER:
-            baseline_correct = not baseline.flagged
-        elif _is_abuse(expected):
-            baseline_correct = baseline.flagged
-        else:
-            # Naive binary keyword filters cannot express ambiguous human escalation
-            baseline_correct = False
-
-        vg_verdict: Optional[VerdictLabel] = None
-        vg_confidence: Optional[float] = None
-        vg_correct = False
-        proc_ms = 0
-        error_msg: Optional[str] = None
-
-        req = TextModerationRequest(
-            content=preset.content,
-            prior_turns=preset.prior_turns,
-            language_hint=preset.language,
-            source_platform="livestream_chat",
-        )
-
-        try:
-            res = moderate_text(req)
-            vg_verdict = res.verdict
-            vg_confidence = res.confidence
-            vg_correct = res.verdict == expected
-            proc_ms = res.processing_ms
-            latencies.append(proc_ms)
+        if vg_verdict is not None:
             evaluated_cases += 1
-        except HTTPException as exc:
-            error_msg = str(exc.detail)
-        except Exception as exc:
-            error_msg = str(exc)
-
-        if baseline_correct:
+            latencies.append(res.processing_ms)
+        if res.baseline_correct:
             baseline_correct_total += 1
-        if vg_correct:
+        if res.vaaniguard_correct:
             vg_correct_total += 1
 
         if expected == VerdictLabel.SAFE_BANTER:
             benign_total += 1
-            if baseline.flagged:
+            if baseline_flagged:
                 baseline_fp += 1
             if vg_verdict is not None and _is_abuse(vg_verdict):
                 vg_fp += 1
         elif _is_abuse(expected):
             abuse_total += 1
-            if baseline.flagged:
+            if baseline_flagged:
                 baseline_abuse_hits += 1
             if vg_verdict is not None and _is_abuse(vg_verdict):
                 vg_abuse_hits += 1
 
-        d_stat = dialect_stats[preset.language]
+        d_stat = dialect_stats[res.language]
         d_stat["total"] += 1
-        if baseline_correct:
+        if res.baseline_correct:
             d_stat["baseline_correct"] += 1
-        if vg_correct:
+        if res.vaaniguard_correct:
             d_stat["vg_correct"] += 1
-
-        case_results.append(
-            BenchmarkCaseResult(
-                id=preset.id,
-                language=preset.language,
-                content=preset.content,
-                notes=preset.notes,
-                expected_verdict=expected,
-                baseline_verdict=baseline.verdict,
-                baseline_matched_terms=baseline.matched_terms,
-                baseline_correct=baseline_correct,
-                vaaniguard_verdict=vg_verdict,
-                vaaniguard_confidence=vg_confidence,
-                vaaniguard_correct=vg_correct,
-                processing_ms=proc_ms,
-                error=error_msg,
-            )
-        )
-
-        if idx < len(presets) - 1:
-            time.sleep(0.5)
 
     total_cases = len(presets)
     vg_denom = evaluated_cases if evaluated_cases > 0 else 1
     vg_benign_evaluated = sum(
-        1 for c in case_results if c.expected_verdict == VerdictLabel.SAFE_BANTER and c.vaaniguard_verdict is not None
+        1
+        for c in case_results
+        if c.expected_verdict == VerdictLabel.SAFE_BANTER and c.vaaniguard_verdict is not None
     )
     vg_abuse_evaluated = sum(
-        1 for c in case_results if _is_abuse(c.expected_verdict) and c.vaaniguard_verdict is not None
+        1
+        for c in case_results
+        if _is_abuse(c.expected_verdict) and c.vaaniguard_verdict is not None
     )
 
     per_dialect = [
@@ -207,8 +214,12 @@ def run_benchmark_suite() -> BenchmarkReport:
             total=stats["total"],
             vaaniguard_correct=stats["vg_correct"],
             baseline_correct=stats["baseline_correct"],
-            vaaniguard_accuracy=round(stats["vg_correct"] / stats["total"], 4) if stats["total"] else 0.0,
-            baseline_accuracy=round(stats["baseline_correct"] / stats["total"], 4) if stats["total"] else 0.0,
+            vaaniguard_accuracy=(
+                round(stats["vg_correct"] / stats["total"], 4) if stats["total"] else 0.0
+            ),
+            baseline_accuracy=(
+                round(stats["baseline_correct"] / stats["total"], 4) if stats["total"] else 0.0
+            ),
         )
         for lang, stats in sorted(dialect_stats.items())
     ]
@@ -221,8 +232,12 @@ def run_benchmark_suite() -> BenchmarkReport:
         baseline_accuracy=round(baseline_correct_total / total_cases, 4) if total_cases else 0.0,
         vaaniguard_fp_rate=round(vg_fp / vg_benign_evaluated, 4) if vg_benign_evaluated else 0.0,
         baseline_fp_rate=round(baseline_fp / benign_total, 4) if benign_total else 0.0,
-        vaaniguard_coded_abuse_recall=round(vg_abuse_hits / vg_abuse_evaluated, 4) if vg_abuse_evaluated else 0.0,
-        baseline_coded_abuse_recall=round(baseline_abuse_hits / abuse_total, 4) if abuse_total else 0.0,
+        vaaniguard_coded_abuse_recall=(
+            round(vg_abuse_hits / vg_abuse_evaluated, 4) if vg_abuse_evaluated else 0.0
+        ),
+        baseline_coded_abuse_recall=(
+            round(baseline_abuse_hits / abuse_total, 4) if abuse_total else 0.0
+        ),
         avg_processing_ms=round(sum(latencies) / len(latencies), 1) if latencies else 0.0,
         per_dialect=per_dialect,
         cases=case_results,

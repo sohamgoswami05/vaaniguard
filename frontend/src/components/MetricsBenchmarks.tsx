@@ -313,7 +313,9 @@ export default function MetricsBenchmarks() {
                 <div className="mt-2 flex items-baseline justify-between">
                   <div>
                     <span className="block text-[11px] text-slate-500">
-                      VaaniGuard ({report.evaluated_cases}/{report.total_cases})
+                      VaaniGuard (
+                      {report.cases.filter((c) => c.vaaniguard_correct).length}/
+                      {report.total_cases} matched)
                     </span>
                     <span className="font-mono text-xl font-semibold tabular-nums text-emerald-800">
                       {pct(report.vaaniguard_accuracy)}

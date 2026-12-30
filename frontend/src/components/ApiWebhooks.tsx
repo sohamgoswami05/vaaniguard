@@ -237,7 +237,7 @@ print(data["verdict"], data["confidence"], data["baseline"]["verdict"])`,
           </pre>
         </section>
 
-        <section className="rounded-lg border border-slate-200 bg-white lg:col-span-6">
+        <section className="min-w-0 rounded-lg border border-slate-200 bg-white lg:col-span-6">
           <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5">
             <h3 className="text-xs font-semibold text-slate-800">
               {latestPayload
@@ -262,7 +262,7 @@ print(data["verdict"], data["confidence"], data["baseline"]["verdict"])`,
               )}
             </button>
           </div>
-          <pre className="max-h-96 overflow-auto bg-slate-50 p-4 font-mono text-xs leading-relaxed text-slate-800">
+          <pre className="max-h-96 overflow-auto overflow-x-auto whitespace-pre-wrap break-words bg-slate-50 p-4 font-mono text-xs leading-relaxed text-slate-800">
             {payloadJson}
           </pre>
         </section>

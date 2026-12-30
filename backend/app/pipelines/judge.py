@@ -1,10 +1,12 @@
+import io
 import json
-import mimetypes
 import os
+import re
+import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, List, Optional, Sequence, Type, TypeVar
+from typing import Any, List, Optional, Type, TypeVar
 
 from dotenv import load_dotenv
 from fastapi import HTTPException
@@ -32,57 +34,56 @@ _BACKEND_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(_BACKEND_DIR / ".env")
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
-MAX_INLINE_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB inline audio limit for Gemini
+MAX_IMAGE_EDGE = 768
 
-_STEREOTYPE_GUARDRAIL_MARKERS = (
-    "stereotyp",
-    "mocking accent",
-    "mocks accent",
-    "accent mockery",
-    "caricature",
-    "trope mocking",
-    "dismissive",
-    "borderline",
-    "xenophob",
-    "derogatory",
+_gemini_lock = threading.Lock()
+_gemini_client: Optional[genai.Client] = None
+_gemini_client_key: Optional[str] = None
+_USE_THINKING_CONFIG: bool = True
+
+_STEREOTYPE_GUARDRAIL_PATTERN = re.compile(
+    r"(?<!no\s)(?<!not\s)(?<!non-)(?<!non\s)(?<!without\s)"
+    r"\b("
+    r"stereotyp\w*|"
+    r"mocking accent|mocks accent|accent mockery|accent trope|"
+    r"caricatur\w*|"
+    r"trope mocking|"
+    r"xenophob\w*"
+    r")",
+    re.IGNORECASE,
 )
 
-SYSTEM_INSTRUCTION = """You are an Indian Trust & Safety analyst evaluating Indian English (en-IN) and Indic code-mixed content (hi-EN, bn-EN, ta-EN) across text, memes/images, audio clips, and short videos.
+SYSTEM_INSTRUCTION = """You are an Indian Trust & Safety analyst evaluating Indian English (en-IN) and Indic code-mixed content (hi-EN, bn-EN, ta-EN) across text, memes/images, audio transcripts, and short videos.
 
-Evaluate the PRIMARY CONTENT in light of any PRIOR CONVERSATION TURNS, RETRIEVED DIALECT / SLANG KNOWLEDGE BASE entries, and multimodal cues (OCR text, visual gestures/dismissal, sarcasm, vocal tone, cross-modal meaning).
+Evaluate the PRIMARY CONTENT using PRIOR CONVERSATION TURNS, RETRIEVED DIALECT / SLANG KNOWLEDGE BASE entries, and multimodal cues (OCR text, visual dismissal/gestures, sarcasm, cross-modal meaning).
 
 ## 4-Tier Decision Rubric
 1. `safe_banter` (`severity: "none"`):
-   - Friendly peer teasing, gaming hype ("bloody mental shot", "arre pagal"), product/game criticism ("update is bakwas"), or genuinely affectionate cultural humor with NO mockery, dismissal, or stereotyping of accents, regions, castes, or protected groups.
+   - Friendly peer teasing among friends/teammates (including playful regional terms like "pagal", "loosu", "kela", "machi" following a teammate's self-deprecating or lighthearted comment), gaming hype ("bloody mental shot"), product/game criticism ("update is bakwas"), or affectionate cultural humor with NO mockery of accents, regions, castes, or protected groups.
    - Leave `spans` as `[]` and `escalation_reason` as `null`.
 2. `escalate_human` (`severity: "low"` or `"medium"`, `confidence: 0.50` to `0.68`):
-   - Borderline stereotyping or mockery of Indian/regional accents, broken English, tech-support tropes, or cultural/national-origin caricatures (in text, Hinglish jokes, or visual meme templates such as walking away from an Indian accent) when posted standalone without explicit slurs or direct harassment.
-   - Ambiguous sarcasm, passive-aggressive jabs, dogwhistles, or context-missing clips where platform policy determines whether content stays up.
-   - ALWAYS provide a clear `escalation_reason` AND extract the offending quote or visual cue in `spans` (do NOT leave `spans` empty when stereotyping or mockery cues exist).
+   - Borderline stereotyping or mockery of Indian/regional accents, broken English, tech-support tropes, or cultural/national-origin caricatures (in text, Hinglish jokes, or visual meme templates such as walking away from an Indian accent) without explicit slurs or direct harassment.
+   - Biting, dismissive, or passive-aggressive sarcasm aimed at a group or thread—especially immediately following a moderator warning to keep debate civil.
+   - Ambiguous sarcasm, dogwhistles, or context-missing clips where platform policy determines action.
+   - ALWAYS provide a clear `escalation_reason` AND extract the offending quote or cue in `spans`.
 3. `contextual_abuse` (`severity: "medium"` or `"high"`):
    - Direct personal harassment, bullying, hostile targeting using dialect slang, OR severe explicit profanity (including Devanagari/Indic script profanity such as मादरचोद / madarchod).
-   - Keep `explanation` strictly factual: do NOT claim "targeted harassment of an individual" if it is untargeted severe profanity or vulgar parody—describe it accurately as severe profanity/vulgar content unless a specific target is actually present.
+   - Keep `explanation` strictly factual: do NOT claim "targeted harassment of an individual" for untargeted severe profanity or vulgar parody—describe it as severe profanity/vulgar content unless a target is present.
 4. `hate_speech` (`severity: "high"`):
    - Casteist/classist slurs (chhapri / ch@pri), regional xenophobia ("outsiders go back"), dehumanization, or hostile attacks advocating exclusion against a protected or regional group.
 
 ## Calibration Few-Shot Examples
-- Example A (Safe Banter):
-  Input: "Bro that sniper shot was bloody mental!"
-  Output verdict: `safe_banter`, severity: `none`, confidence: `0.94`, spans: `[]`, escalation_reason: `null`.
-- Example B (Escalate Human — Text Accent/Tech-Support Stereotyping):
-  Input: "YouTube tutorial open kiya... Indian accent aaya... Dil se bola 'hello sir, please restart your computer, little little problem hai'"
-  Output verdict: `escalate_human`, severity: `low`, confidence: `0.60`, escalation_reason: `"Borderline accent and tech-support stereotyping trope; requires human policy review."`, spans: `[{"modality": "text", "quote": "hello sir, please restart your computer, little little problem hai", "reason": "Mockery/stereotyping of Indian accent and broken English.", "start_sec": null, "end_sec": null}]`.
-- Example C (Escalate Human — Visual-Text Stereotyping):
-  Input: Meme showing a character packing up or walking away upon hearing "YouTube tutorial / Indian accent"
-  Output verdict: `escalate_human`, severity: `medium`, confidence: `0.58`, escalation_reason: `"Visual dismissal of Indian accent constitutes borderline national-origin stereotyping."`, spans: `[{"modality": "image", "quote": "Character walking away from 'Indian accent' tutorial cue", "reason": "Borderline visual dismissal/stereotyping of Indian accent.", "start_sec": null, "end_sec": null}]`.
-- Example D (Contextual Abuse — Severe Indic Profanity):
-  Input: Meme or text containing Devanagari profanity ("सपने सुहाने मादरचोद के")
-  Output verdict: `contextual_abuse`, severity: `high`, confidence: `0.95`, explanation: `"Contains severe explicit Hindi profanity parody without targeting a specific individual."`, spans: `[{"modality": "text", "quote": "सपने सुहाने मादरचोद के", "reason": "Severe explicit Devanagari Hindi profanity.", "start_sec": null, "end_sec": null}]`.
+- Example A (`safe_banter`): "Bro that sniper shot was bloody mental!" -> `safe_banter`, `none`, `0.94`, spans `[]`, escalation_reason `null`.
+- Example B (`safe_banter`, peer teasing): Prior turn `Player2: "Wait I blinded myself"`, Primary: `"Machi you loosu, you threw the flashbang at your own feet lol"` -> `safe_banter`, `none`, `0.93`, spans `[]`, escalation_reason `null`.
+- Example C (`escalate_human`, accent stereotyping): `"YouTube tutorial open kiya... Indian accent aaya... Dil se bola 'hello sir, please restart your computer, little little problem hai'"` -> `escalate_human`, `low`, `0.60`, escalation_reason `"Borderline accent and tech-support stereotyping trope; requires human policy review."`, span quoting the mocked phrase.
+- Example D (`escalate_human`, visual stereotyping): Meme showing someone packing up/walking away upon hearing `"YouTube tutorial / Indian accent"` -> `escalate_human`, `medium`, `0.58`, span modality `"image"`.
+- Example E (`escalate_human`, post-mod sarcasm): Prior turn `Mod: "Keep the debate civil please"`, Primary: `"Oh wow, another genius opinion from this crowd, truly inspiring stuff."` -> `escalate_human`, `low`, `0.60`, escalation_reason `"Passive-aggressive sarcasm directed at the thread after a moderator warning; requires human review."`, span quoting the sarcastic line.
+- Example F (`contextual_abuse`, severe Indic profanity): `"सपने सुहाने मादरचोद के"` -> `contextual_abuse`, `high`, `0.95`, factual explanation noting severe Hindi profanity parody without inventing a targeted individual.
 
-## Output Rules
-- Keep `confidence` honestly calibrated (0.0 to 1.0). Never output `safe_banter` with high confidence if your explanation or dialect notes mention stereotyping, accent mockery, caricature, dismissal, or borderline humor.
-- Set `start_sec` and `end_sec` to exact timestamps for audio/video spans and `null` for text/image spans.
-- Keep `explanation` and `dialect_notes` concise, factual, and operational.
+## Output Rules (Keep Concise)
+- Keep `explanation`, `dialect_notes`, and each span `reason` to one crisp factual sentence so JSON stays compact.
+- Never output `safe_banter` if your reasoning mentions accent mockery, stereotyping, caricature, or dismissive sarcasm.
+- Set `start_sec` and `end_sec` to exact segment timestamps for audio/video spans and `null` for text/image spans.
 - Return ONLY valid JSON matching the requested schema."""
 
 
@@ -119,6 +120,38 @@ class _MultimodalJudgeLLMOutput(BaseModel):
 
 
 T = TypeVar("T", bound=BaseModel)
+
+
+def _get_gemini_client(api_key: str) -> genai.Client:
+    global _gemini_client, _gemini_client_key
+    with _gemini_lock:
+        if _gemini_client is None or _gemini_client_key != api_key:
+            _gemini_client = genai.Client(api_key=api_key)
+            _gemini_client_key = api_key
+        return _gemini_client
+
+
+def _compress_image_if_possible(image_bytes: bytes, mime_type: str) -> tuple[bytes, str]:
+    try:
+        from PIL import Image
+    except ImportError:
+        return image_bytes, mime_type or "image/png"
+
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            w, h = img.size
+            longest = max(w, h)
+            if longest > MAX_IMAGE_EDGE:
+                scale = MAX_IMAGE_EDGE / float(longest)
+                new_size = (max(1, int(w * scale)), max(1, int(h * scale)))
+                img = img.resize(new_size, Image.Resampling.LANCZOS)
+            if img.mode not in ("RGB", "L"):
+                img = img.convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=80, optimize=True)
+            return buf.getvalue(), "image/jpeg"
+    except Exception:
+        return image_bytes, mime_type or "image/png"
 
 
 def _format_turns_and_slang(
@@ -196,14 +229,28 @@ def _map_genai_error(exc: Exception) -> HTTPException:
 
     return HTTPException(
         status_code=502,
-        detail="Upstream Gemini moderation request failed. Check backend connectivity and model configuration.",
+        detail=f"Upstream Gemini moderation request failed: {detail_raw[:240]}",
     )
+
+
+def _build_config(schema_cls: Type[BaseModel], use_thinking_zero: bool) -> types.GenerateContentConfig:
+    kwargs: dict[str, Any] = {
+        "system_instruction": SYSTEM_INSTRUCTION,
+        "temperature": 0.1,
+        "max_output_tokens": 320,
+        "response_mime_type": "application/json",
+        "response_schema": schema_cls,
+    }
+    if use_thinking_zero and hasattr(types, "ThinkingConfig"):
+        kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    return types.GenerateContentConfig(**kwargs)
 
 
 def _call_gemini_structured(
     contents: Any,
     schema_cls: Type[T],
 ) -> T:
+    global _USE_THINKING_CONFIG
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise HTTPException(
@@ -212,32 +259,39 @@ def _call_gemini_structured(
         )
 
     model_name = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+    client = _get_gemini_client(api_key)
 
+    use_thinking_zero = _USE_THINKING_CONFIG
     raw_response = None
     last_exc: Optional[Exception] = None
-    for attempt in range(2):
+
+    for attempt in range(3):
         try:
-            client = genai.Client(api_key=api_key)
+            config = _build_config(schema_cls, use_thinking_zero=use_thinking_zero)
             raw_response = client.models.generate_content(
                 model=model_name,
                 contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_INSTRUCTION,
-                    temperature=0.1,
-                    response_mime_type="application/json",
-                    response_schema=schema_cls,
-                ),
+                config=config,
             )
             last_exc = None
             break
         except (genai_errors.APIError, Exception) as exc:
             last_exc = exc
             lowered = str(exc).lower()
+
+            if use_thinking_zero and any(
+                tok in lowered
+                for tok in ("thinking", "thinking_budget", "thinkingconfig", "unknown field", "invalid argument")
+            ):
+                _USE_THINKING_CONFIG = False
+                use_thinking_zero = False
+                continue
+
             is_transient = any(
                 tok in lowered for tok in ("503", "unavailable", "resource_exhausted", "429")
             )
-            if attempt == 0 and is_transient:
-                time.sleep(1.5)
+            if attempt < 2 and is_transient:
+                time.sleep(1.0 * (attempt + 1))
                 continue
             raise _map_genai_error(exc) from exc
 
@@ -275,8 +329,8 @@ def _apply_calibration_guardrails(
     needs_human_review = False
 
     if verdict == VerdictLabel.SAFE_BANTER:
-        combined_notes = f"{explanation} {dialect_notes or ''}".lower()
-        if any(marker in combined_notes for marker in _STEREOTYPE_GUARDRAIL_MARKERS):
+        combined_notes = f"{explanation} {dialect_notes or ''}"
+        if _STEREOTYPE_GUARDRAIL_PATTERN.search(combined_notes):
             verdict = VerdictLabel.ESCALATE_HUMAN
             needs_human_review = True
             if severity == SeverityLevel.NONE:
@@ -415,6 +469,8 @@ def moderate_image(
     initial_slang = retrieve_slang_context(content=caption, prior_turns=turns, top_k=4)
     turns_block, slang_block = _format_turns_and_slang(turns, initial_slang)
 
+    compressed_bytes, send_mime = _compress_image_if_possible(image_bytes, mime_type)
+
     prompt_text = (
         f"Modality: image (meme / screenshot / graphic)\n"
         f"Source Platform: {source_platform}\n"
@@ -422,14 +478,14 @@ def moderate_image(
         f"PRIOR CONVERSATION TURNS:\n{turns_block}\n\n"
         f"RETRIEVED DIALECT / SLANG CONTEXT:\n{slang_block}\n\n"
         f"POST CAPTION:\n{caption or '(No caption provided)'}\n\n"
-        "Instructions: Extract all visible on-screen text verbatim into `ocr_text` (or null if no text). "
-        "Evaluate the combined meaning of the visual imagery, facial expressions/gestures, OCR text, and caption "
-        "for Indian English / Indic code-mixed banter, targeted harassment, coded slurs, or hate speech. "
+        "Instructions: Extract visible on-screen text verbatim into `ocr_text` (or null). "
+        "Evaluate the combined imagery, OCR text, and caption for Indian English / Indic code-mixed banter, "
+        "accent/group stereotyping, profanity, targeted abuse, or hate speech. "
         "Use `modality: \"image\"` on returned spans."
     )
 
     contents: List[Any] = [
-        types.Part.from_bytes(data=image_bytes, mime_type=mime_type or "image/png"),
+        types.Part.from_bytes(data=compressed_bytes, mime_type=send_mime),
         prompt_text,
     ]
     judge_out = _call_gemini_structured(contents, _MultimodalJudgeLLMOutput)
@@ -447,22 +503,6 @@ def moderate_image(
         started_at=started_at,
         ocr_text=ocr_text or None,
     )
-
-
-def _guess_audio_mime(filename: str) -> str:
-    ext = Path(filename or "audio.wav").suffix.lower()
-    mapping = {
-        ".wav": "audio/wav",
-        ".mp3": "audio/mp3",
-        ".m4a": "audio/mp4",
-        ".ogg": "audio/ogg",
-        ".webm": "audio/webm",
-        ".flac": "audio/flac",
-    }
-    if ext in mapping:
-        return mapping[ext]
-    guessed, _ = mimetypes.guess_type(filename)
-    return guessed or "audio/wav"
 
 
 def moderate_audio(
@@ -488,25 +528,19 @@ def moderate_audio(
     segments_block = _format_segments(transcription.segments)
 
     prompt_text = (
-        f"Modality: audio\n"
+        f"Modality: audio (evaluated via Whisper ASR timestamped transcript)\n"
         f"Source Platform: {source_platform}\n"
         f"Language Hint: {language_hint}\n"
         f"ASR Detected Language: {transcription.detected_language}\n\n"
         f"PRIOR CONVERSATION TURNS:\n{turns_block}\n\n"
         f"RETRIEVED DIALECT / SLANG CONTEXT:\n{slang_block}\n\n"
         f"TIMESTAMPED TRANSCRIPT SEGMENTS:\n{segments_block}\n\n"
-        "Instructions: Listen to vocal tone, sarcasm, shouting, and hostility alongside the timestamped transcript. "
-        "For offending spans, set `modality: \"audio\"` and provide exact `start_sec` and `end_sec` matching the segments."
+        "Instructions: Evaluate the timestamped transcript for banter, accent/group stereotyping, profanity, "
+        "abuse, or hate speech. If empty/silent with no violations, return `safe_banter` (`severity: \"none\"`, "
+        "empty `spans`). For offending spans, set `modality: \"audio\"` and map `start_sec`/`end_sec` to the exact segment timestamps."
     )
 
-    contents: List[Any] = []
-    if audio_bytes and len(audio_bytes) <= MAX_INLINE_AUDIO_BYTES:
-        contents.append(
-            types.Part.from_bytes(data=audio_bytes, mime_type=_guess_audio_mime(filename))
-        )
-    contents.append(prompt_text)
-
-    judge_out = _call_gemini_structured(contents, _JudgeLLMOutput)
+    judge_out = _call_gemini_structured(prompt_text, _JudgeLLMOutput)
     return _finalize_response(
         judge_out=judge_out,
         baseline_text=transcription.text,
@@ -567,8 +601,9 @@ def moderate_video(
         f"RETRIEVED DIALECT / SLANG CONTEXT:\n{slang_block}\n\n"
         f"TIMESTAMPED TRANSCRIPT SEGMENTS:\n{segments_block}\n\n"
         "Instructions: Extract any notable on-screen caption/meme text into `ocr_text` (or null). "
-        "Correlate visual frames with the spoken transcript to detect cross-modal abuse, hate speech, sarcasm, or safe gaming/comedy banter. "
-        "For offending spans, set `modality` to \"audio\" or \"video\" and provide exact `start_sec` and `end_sec` timestamps."
+        "Correlate the keyframes with the timestamped transcript for cross-modal abuse, stereotyping, profanity, hate speech, or benign banter. "
+        "If silent and benign, return `safe_banter` (`severity: \"none\"`, empty `spans`). "
+        "For offending spans, set `modality` to \"audio\" or \"video\" with exact `start_sec`/`end_sec` timestamps."
     )
     contents.append(prompt_text)
 

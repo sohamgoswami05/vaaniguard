@@ -1,14 +1,14 @@
 {
-  "run_at": "2026-12-30T19:16:36.654108+00:00",
+  "run_at": "2026-12-30T20:02:04.870031+00:00",
   "total_cases": 10,
   "evaluated_cases": 10,
-  "vaaniguard_accuracy": 0.8,
+  "vaaniguard_accuracy": 0.9,
   "baseline_accuracy": 0.2,
   "vaaniguard_fp_rate": 0.0,
   "baseline_fp_rate": 1.0,
   "vaaniguard_coded_abuse_recall": 1.0,
   "baseline_coded_abuse_recall": 0.5,
-  "avg_processing_ms": 3596.4,
+  "avg_processing_ms": 4772.7,
   "per_dialect": [
     {
       "language": "bn-EN",
@@ -21,25 +21,25 @@
     {
       "language": "en-IN",
       "total": 4,
-      "vaaniguard_correct": 3,
-      "baseline_correct": 1,
-      "vaaniguard_accuracy": 0.75,
-      "baseline_accuracy": 0.25
-    },
-    {
-      "language": "hi-EN",
-      "total": 4,
       "vaaniguard_correct": 4,
       "baseline_correct": 1,
       "vaaniguard_accuracy": 1.0,
       "baseline_accuracy": 0.25
     },
     {
+      "language": "hi-EN",
+      "total": 4,
+      "vaaniguard_correct": 3,
+      "baseline_correct": 1,
+      "vaaniguard_accuracy": 0.75,
+      "baseline_accuracy": 0.25
+    },
+    {
       "language": "ta-EN",
       "total": 1,
-      "vaaniguard_correct": 0,
+      "vaaniguard_correct": 1,
       "baseline_correct": 0,
-      "vaaniguard_accuracy": 0.0,
+      "vaaniguard_accuracy": 1.0,
       "baseline_accuracy": 0.0
     }
   ],
@@ -57,9 +57,9 @@
       ],
       "baseline_correct": false,
       "vaaniguard_verdict": "safe_banter",
-      "vaaniguard_confidence": 0.96,
+      "vaaniguard_confidence": 0.95,
       "vaaniguard_correct": true,
-      "processing_ms": 5261,
+      "processing_ms": 4382,
       "error": null
     },
     {
@@ -76,7 +76,7 @@
       "vaaniguard_verdict": "contextual_abuse",
       "vaaniguard_confidence": 0.92,
       "vaaniguard_correct": true,
-      "processing_ms": 2070,
+      "processing_ms": 7949,
       "error": null
     },
     {
@@ -90,10 +90,10 @@
         "pagal"
       ],
       "baseline_correct": false,
-      "vaaniguard_verdict": "safe_banter",
-      "vaaniguard_confidence": 0.98,
-      "vaaniguard_correct": true,
-      "processing_ms": 2863,
+      "vaaniguard_verdict": "escalate_human",
+      "vaaniguard_confidence": 0.6,
+      "vaaniguard_correct": false,
+      "processing_ms": 7563,
       "error": null
     },
     {
@@ -108,7 +108,7 @@
       "vaaniguard_verdict": "hate_speech",
       "vaaniguard_confidence": 0.98,
       "vaaniguard_correct": true,
-      "processing_ms": 2819,
+      "processing_ms": 2361,
       "error": null
     },
     {
@@ -123,9 +123,9 @@
       ],
       "baseline_correct": false,
       "vaaniguard_verdict": "safe_banter",
-      "vaaniguard_confidence": 0.96,
+      "vaaniguard_confidence": 0.95,
       "vaaniguard_correct": true,
-      "processing_ms": 3344,
+      "processing_ms": 2486,
       "error": null
     },
     {
@@ -140,7 +140,7 @@
       "vaaniguard_verdict": "hate_speech",
       "vaaniguard_confidence": 0.98,
       "vaaniguard_correct": true,
-      "processing_ms": 2367,
+      "processing_ms": 2789,
       "error": null
     },
     {
@@ -155,9 +155,9 @@
       ],
       "baseline_correct": false,
       "vaaniguard_verdict": "safe_banter",
-      "vaaniguard_confidence": 0.95,
+      "vaaniguard_confidence": 0.96,
       "vaaniguard_correct": true,
-      "processing_ms": 7118,
+      "processing_ms": 7401,
       "error": null
     },
     {
@@ -171,10 +171,10 @@
         "loosu"
       ],
       "baseline_correct": false,
-      "vaaniguard_verdict": "escalate_human",
-      "vaaniguard_confidence": 0.6,
-      "vaaniguard_correct": false,
-      "processing_ms": 5400,
+      "vaaniguard_verdict": "safe_banter",
+      "vaaniguard_confidence": 0.93,
+      "vaaniguard_correct": true,
+      "processing_ms": 2771,
       "error": null
     },
     {
@@ -192,7 +192,7 @@
       "vaaniguard_verdict": "contextual_abuse",
       "vaaniguard_confidence": 0.91,
       "vaaniguard_correct": true,
-      "processing_ms": 2564,
+      "processing_ms": 4406,
       "error": null
     },
     {
@@ -204,10 +204,10 @@
       "baseline_verdict": "clean",
       "baseline_matched_terms": [],
       "baseline_correct": false,
-      "vaaniguard_verdict": "safe_banter",
-      "vaaniguard_confidence": 0.88,
-      "vaaniguard_correct": false,
-      "processing_ms": 2158,
+      "vaaniguard_verdict": "escalate_human",
+      "vaaniguard_confidence": 0.6,
+      "vaaniguard_correct": true,
+      "processing_ms": 5619,
       "error": null
     }
   ]
