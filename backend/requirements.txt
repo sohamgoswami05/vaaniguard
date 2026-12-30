@@ -9,5 +9,4 @@ google-genai==1.0.0
 groq==0.15.0
 rank-bm25==0.2.2
 sqlalchemy==2.0.36
-
-pillow
+pillow==13.0.0

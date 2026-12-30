@@ -145,7 +145,14 @@ def _compress_image_if_possible(image_bytes: bytes, mime_type: str) -> tuple[byt
                 scale = MAX_IMAGE_EDGE / float(longest)
                 new_size = (max(1, int(w * scale)), max(1, int(h * scale)))
                 img = img.resize(new_size, Image.Resampling.LANCZOS)
-            if img.mode not in ("RGB", "L"):
+            if img.mode in ("RGBA", "LA", "PA") or (
+                img.mode == "P" and "transparency" in img.info
+            ):
+                rgba = img.convert("RGBA")
+                background = Image.new("RGB", rgba.size, (255, 255, 255))
+                background.paste(rgba, mask=rgba.split()[3])
+                img = background
+            elif img.mode not in ("RGB", "L"):
                 img = img.convert("RGB")
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=80, optimize=True)
